@@ -1,0 +1,14 @@
+{
+  "name": "taweesak-billing-portal",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "npm --prefix apps/backend run build && npm --prefix apps/frontend run build",
+    "build:backend": "npm --prefix apps/backend run build",
+    "build:frontend": "npm --prefix apps/frontend run build",
+    "start:backend": "npm --prefix apps/backend run start:prod",
+    "dev:backend": "npm --prefix apps/backend run start:dev",
+    "dev:frontend": "npm --prefix apps/frontend run start",
+    "test:backend": "npm --prefix apps/backend test"
+  }
+}

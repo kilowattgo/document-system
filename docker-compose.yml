@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: taweesak-billing-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-taweesak_billing}
+      POSTGRES_USER: ${POSTGRES_USER:-billing_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-billing_pass}
+    ports:
+      - "${POSTGRES_PORT:-5438}:5432"
+    volumes:
+      - taweesak_billing_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-billing_user} -d ${POSTGRES_DB:-taweesak_billing}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  taweesak_billing_pgdata:

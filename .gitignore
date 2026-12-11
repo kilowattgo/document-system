@@ -1,0 +1,34 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-test/
+.angular/
+*.log
+~$*
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Runtime storage & data
+storage/
+apps/backend/storage/
+apps/backend/data/
+
+# Local customer documents & templates
+/6/
+/7/
+/8/
+/9/
+/10/
+/11/
+/12/
+/Doc/
+/Temp/
+/bill.pdf
+/invoice.pdf
+/invoice-bill.xlsx
+/pdf-address-input/
+*.pdf
+*.xlsx
