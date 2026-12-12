@@ -391,12 +391,13 @@ export class BillsService {
 
   async updateDraft(id: number, dto: BillDto) {
     const existing = await this.getById(id);
-    if (existing.status !== 'draft') {
-      throw new BadRequestException('เอกสารที่ออกแล้วหรือยกเลิกแล้วไม่สามารถแก้ไขได้');
+    if (existing.status === 'cancelled') {
+      throw new BadRequestException('เอกสารที่ยกเลิกแล้วไม่สามารถแก้ไขได้');
     }
     if (!dto.customerId) throw new BadRequestException('กรุณาเลือกลูกค้า');
     if (!dto.items || dto.items.length === 0) throw new BadRequestException('กรุณาเพิ่มรายการอย่างน้อย 1 รายการ');
 
+    const isIssued = existing.status === 'issued';
     const company = await this.getCompany();
     const customer = await this.getCustomer(dto.customerId);
     const issueDate = dto.issueDate || String(existing.issue_date);
@@ -415,10 +416,22 @@ export class BillsService {
     const transferAmount = method === 'transfer' ? round2(dto.transferAmount ?? totals.netReceivedAmount) : 0;
     const chequeAmount = method === 'cheque' ? round2(dto.chequeAmount ?? totals.netReceivedAmount) : 0;
 
-    const customNumber =
-      dto.number !== undefined ? dto.number.trim() || null : existing.number ? String(existing.number) : null;
+    const customNumber = isIssued
+      ? (dto.number ?? '').trim() || String(existing.number || '')
+      : dto.number !== undefined
+        ? dto.number.trim() || null
+        : existing.number
+          ? String(existing.number)
+          : null;
 
-    return this.dbService.runInTransaction(async (client) => {
+    const oldLinkedInvoiceIds: number[] = (existing.items || [])
+      .map((it: Record<string, any>) => Number(it.invoice_id))
+      .filter((x: number) => Number.isFinite(x) && x > 0);
+    const newLinkedInvoiceIds: number[] = dto.items
+      .map((it) => Number(it.invoiceId))
+      .filter((x) => Number.isFinite(x) && x > 0);
+
+    const updated = await this.dbService.runInTransaction(async (client) => {
       if (customNumber) {
         const dup = await this.dbService.queryOne<{ id: number }>(
           'SELECT id FROM bills WHERE company_id = $1 AND number = $2 AND id != $3',
@@ -430,41 +443,102 @@ export class BillsService {
         }
       }
 
-      await client.query(
-        `UPDATE bills SET
-          customer_id = $1, number = $2, issue_date = $3, payment_date = $4, tax_point_date = $5,
-          vat_mode = $6, vat_rate = $7, subtotal = $8, vat_amount = $9, grand_total = $10,
-          wht_amount = $11, net_received_amount = $12, amount_in_words_th = $13,
-          payment_method = $14, cash_amount = $15, transfer_amount = $16,
-          cheque_bank = $17, cheque_number = $18, cheque_date = $19, cheque_amount = $20,
-          payment_reference = $21, notes = $22, updated_at = NOW()
-         WHERE id = $23`,
-        [
-          Number(customer.id),
-          customNumber,
-          issueDate,
-          paymentDate,
-          taxPointDate,
-          dto.vatMode ?? 'exclusive',
-          totals.vatRate,
-          totals.subtotal,
-          totals.vatAmount,
-          totals.grandTotal,
-          totals.whtAmount,
-          totals.netReceivedAmount,
-          totals.amountInWordsTh,
-          method,
-          cashAmount,
-          transferAmount,
-          method === 'cheque' ? (dto.chequeBank ?? '').trim() : '',
-          method === 'cheque' ? (dto.chequeNumber ?? '').trim() : '',
-          method === 'cheque' ? (dto.chequeDate ?? '').trim() : '',
-          chequeAmount,
-          (dto.paymentReference ?? '').trim(),
-          (dto.notes ?? '').trim(),
-          id,
-        ],
-      );
+      if (isIssued) {
+        const companySnapshot: CompanySnapshot = {
+          name_th: String(company.name_th),
+          name_en: String(company.name_en),
+          address: String(company.address),
+          tax_id: String(company.tax_id),
+          branch: String(company.branch),
+          tel: String(company.tel),
+          email: String(company.email),
+          logo_data_url: String(company.logo_data_url || ''),
+          signature_data_url: String(company.signature_data_url || ''),
+        };
+        const customerSnapshot: CustomerSnapshot = {
+          name: String(customer.name),
+          address: String(customer.address),
+          tax_id: String(customer.tax_id),
+          branch_type: (customer.branch_type as 'head_office' | 'branch') || 'head_office',
+          branch_code: String(customer.branch_code || ''),
+        };
+
+        await client.query(
+          `UPDATE bills SET
+            customer_id = $1, number = $2, issue_date = $3, payment_date = $4, tax_point_date = $5,
+            vat_mode = $6, vat_rate = $7, subtotal = $8, vat_amount = $9, grand_total = $10,
+            wht_amount = $11, net_received_amount = $12, amount_in_words_th = $13,
+            payment_method = $14, cash_amount = $15, transfer_amount = $16,
+            cheque_bank = $17, cheque_number = $18, cheque_date = $19, cheque_amount = $20,
+            payment_reference = $21, notes = $22, customer_snapshot = $23, company_snapshot = $24,
+            pdf_path = '', updated_at = NOW()
+           WHERE id = $25`,
+          [
+            Number(customer.id),
+            customNumber,
+            issueDate,
+            paymentDate,
+            taxPointDate,
+            dto.vatMode ?? 'exclusive',
+            totals.vatRate,
+            totals.subtotal,
+            totals.vatAmount,
+            totals.grandTotal,
+            totals.whtAmount,
+            totals.netReceivedAmount,
+            totals.amountInWordsTh,
+            method,
+            cashAmount,
+            transferAmount,
+            method === 'cheque' ? (dto.chequeBank ?? '').trim() : '',
+            method === 'cheque' ? (dto.chequeNumber ?? '').trim() : '',
+            method === 'cheque' ? (dto.chequeDate ?? '').trim() : '',
+            chequeAmount,
+            (dto.paymentReference ?? '').trim(),
+            (dto.notes ?? '').trim(),
+            JSON.stringify(customerSnapshot),
+            JSON.stringify(companySnapshot),
+            id,
+          ],
+        );
+        await client.query('DELETE FROM idempotency_keys WHERE endpoint = $1', [`issue-bill-${id}`]);
+      } else {
+        await client.query(
+          `UPDATE bills SET
+            customer_id = $1, number = $2, issue_date = $3, payment_date = $4, tax_point_date = $5,
+            vat_mode = $6, vat_rate = $7, subtotal = $8, vat_amount = $9, grand_total = $10,
+            wht_amount = $11, net_received_amount = $12, amount_in_words_th = $13,
+            payment_method = $14, cash_amount = $15, transfer_amount = $16,
+            cheque_bank = $17, cheque_number = $18, cheque_date = $19, cheque_amount = $20,
+            payment_reference = $21, notes = $22, updated_at = NOW()
+           WHERE id = $23`,
+          [
+            Number(customer.id),
+            customNumber,
+            issueDate,
+            paymentDate,
+            taxPointDate,
+            dto.vatMode ?? 'exclusive',
+            totals.vatRate,
+            totals.subtotal,
+            totals.vatAmount,
+            totals.grandTotal,
+            totals.whtAmount,
+            totals.netReceivedAmount,
+            totals.amountInWordsTh,
+            method,
+            cashAmount,
+            transferAmount,
+            method === 'cheque' ? (dto.chequeBank ?? '').trim() : '',
+            method === 'cheque' ? (dto.chequeNumber ?? '').trim() : '',
+            method === 'cheque' ? (dto.chequeDate ?? '').trim() : '',
+            chequeAmount,
+            (dto.paymentReference ?? '').trim(),
+            (dto.notes ?? '').trim(),
+            id,
+          ],
+        );
+      }
 
       await client.query('DELETE FROM bill_items WHERE bill_id = $1', [id]);
       for (let idx = 0; idx < dto.items.length; idx++) {
@@ -484,8 +558,18 @@ export class BillsService {
         );
       }
 
+      if (isIssued) {
+        await this.recomputeLinkedInvoicePayments([...oldLinkedInvoiceIds, ...newLinkedInvoiceIds], client);
+      }
+
       return this.getById(id, client);
     });
+
+    if (isIssued && existing.pdf_path) {
+      this.pdfRenderer.deleteStoredPdf(String(existing.pdf_path));
+    }
+
+    return updated;
   }
 
   private async recomputeLinkedInvoicePayments(invoiceIds: number[], runner: SqlRunner): Promise<void> {

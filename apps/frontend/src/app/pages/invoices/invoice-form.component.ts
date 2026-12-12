@@ -48,6 +48,11 @@ interface ItemRow {
               <app-icon name="file-pdf" [size]="16" />
               <span>บันทึก PDF (3 ชุด)</span>
             </button>
+            @if (status() === 'issued' && auth.canWrite() && !editingIssued()) {
+              <button type="button" class="button primary" (click)="editingIssued.set(true)">
+                <span>แก้ไขเอกสาร</span>
+              </button>
+            }
             @if (status() === 'issued' && paymentStatus() !== 'paid' && auth.canWrite()) {
               <a [routerLink]="['/bills/new']" [queryParams]="{ invoiceIds: recordId() }" class="button success">
                 <app-icon name="receipt" [size]="16" />
@@ -67,8 +72,10 @@ interface ItemRow {
         <section class="panel overflow-visible">
           <div class="panel-heading">
             <h2>1. ข้อมูลลูกค้าและเอกสาร</h2>
-            @if (isLocked()) {
-              <span class="badge badge-primary">เอกสารที่ออกแล้วไม่สามารถแก้ไขทับได้ (Snapshot)</span>
+            @if (status() === 'issued' && editingIssued()) {
+              <span class="badge badge-warning">กำลังแก้ไขเอกสารที่ออกแล้ว</span>
+            } @else if (isLocked() && status() === 'issued') {
+              <span class="badge badge-primary">กดปุ่ม "แก้ไขเอกสาร" เพื่อแก้ไขข้อมูล</span>
             }
           </div>
           <div class="form-section">
@@ -111,8 +118,19 @@ interface ItemRow {
               </label>
 
               <label>
-                PO Number (อ้างอิงลูกค้า)
-                <input type="text" [(ngModel)]="poNumber" placeholder="เช่น PO-2610-1702" [disabled]="isLocked()" />
+                PO Number (อ้างอิงลูกค้า) *
+                <input
+                  type="text"
+                  required
+                  [ngModel]="poNumber"
+                  (ngModelChange)="onPoNumberChange($event)"
+                  placeholder="เช่น PO-2610-1702"
+                  [attr.aria-invalid]="poNumberInvalid() ? 'true' : null"
+                  [disabled]="isLocked()"
+                />
+                @if (poNumberInvalid()) {
+                  <span class="field-error">กรุณากรอก PO Number</span>
+                }
               </label>
 
               <label>
@@ -327,18 +345,28 @@ interface ItemRow {
 
           @if (auth.canWrite()) {
             <div class="form-footer">
-              @if (!isLocked()) {
+              @if (status() === 'issued' && editingIssued()) {
+                <button type="button" class="button" [disabled]="saving()" (click)="cancelEditIssued()">
+                  ยกเลิกการแก้ไข
+                </button>
+                <button type="button" class="button primary" [disabled]="saving()" (click)="saveIssuedChanges()">
+                  {{ saving() ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข' }}
+                </button>
+              } @else if (!isLocked()) {
                 <button type="button" class="button" [disabled]="saving()" (click)="saveDraft()">
                   {{ saving() ? 'กำลังบันทึก...' : 'บันทึกฉบับร่าง' }}
                 </button>
                 <button type="button" class="button primary" [disabled]="saving()" (click)="saveAndIssue()">
                   บันทึกและออกเอกสารจริง (Issue)
                 </button>
-              } @else if (status() === 'issued' && paymentStatus() !== 'paid') {
-                <button type="button" class="button danger" (click)="cancelDoc()">ยกเลิกใบแจ้งหนี้</button>
-                <a [routerLink]="['/bills/new']" [queryParams]="{ invoiceIds: recordId() }" class="button primary">
-                  ไปหน้าออกใบเสร็จ / ใบกำกับภาษี
-                </a>
+              } @else if (status() === 'issued') {
+                <button type="button" class="button" (click)="editingIssued.set(true)">แก้ไขเอกสาร</button>
+                @if (paymentStatus() !== 'paid') {
+                  <button type="button" class="button danger" (click)="cancelDoc()">ยกเลิกใบแจ้งหนี้</button>
+                  <a [routerLink]="['/bills/new']" [queryParams]="{ invoiceIds: recordId() }" class="button primary">
+                    ไปหน้าออกใบเสร็จ / ใบกำกับภาษี
+                  </a>
+                }
               }
             </div>
           }
@@ -411,6 +439,8 @@ export class InvoiceFormComponent implements OnInit {
   readonly paymentStatus = signal<'unpaid' | 'partially_paid' | 'paid'>('unpaid');
   readonly docNumber = signal('');
   readonly saving = signal(false);
+  readonly editingIssued = signal(false);
+  readonly poNumberInvalid = signal(false);
 
   readonly customers = signal<any[]>([]);
   readonly products = signal<any[]>([]);
@@ -432,7 +462,9 @@ export class InvoiceFormComponent implements OnInit {
     { productId: null, description: '', qty: 1, unit: 'ชิ้น', unitPrice: 0, discount: 0 },
   ]);
 
-  readonly isLocked = computed(() => this.status() === 'issued' || this.status() === 'cancelled' || !this.auth.canWrite());
+  readonly isLocked = computed(
+    () => !this.auth.canWrite() || this.status() === 'cancelled' || (this.status() === 'issued' && !this.editingIssued()),
+  );
 
   readonly customerOptions = computed<SelectOption[]>(() =>
     this.customers().map((c) => ({
@@ -478,6 +510,9 @@ export class InvoiceFormComponent implements OnInit {
     const idParam = this.route.snapshot.paramMap.get('id');
     if (idParam && idParam !== 'new') {
       await this.loadExisting(Number(idParam));
+      if (this.route.snapshot.queryParamMap.get('edit') === '1' && this.status() === 'issued' && this.auth.canWrite()) {
+        this.editingIssued.set(true);
+      }
     } else {
       this.recomputeDueDate();
       if (custs.length > 0) {
@@ -575,11 +610,18 @@ export class InvoiceFormComponent implements OnInit {
     this.items.update((list) => list.filter((_, idx) => idx !== index));
   }
 
+  onPoNumberChange(val: string): void {
+    this.poNumber = val;
+    if (val.trim()) {
+      this.poNumberInvalid.set(false);
+    }
+  }
+
   private buildPayload() {
     return {
       customerId: this.customerId(),
       number: this.customNumber.trim(),
-      poNumber: this.poNumber,
+      poNumber: this.poNumber.trim(),
       issueDate: this.issueDate(),
       dueDate: this.dueDate,
       creditTermDays: this.creditTermDays(),
@@ -598,6 +640,12 @@ export class InvoiceFormComponent implements OnInit {
       this.toast.error('กรุณาเลือกลูกค้า');
       return false;
     }
+    if (!this.poNumber.trim()) {
+      this.poNumberInvalid.set(true);
+      this.toast.error('กรุณากรอก PO Number (อ้างอิงลูกค้า)');
+      return false;
+    }
+    this.poNumberInvalid.set(false);
     const validItems = this.items().filter((it) => it.description.trim().length > 0);
     if (validItems.length === 0) {
       this.toast.error('กรุณากรอกรายการสินค้าอย่างน้อย 1 รายการ');
@@ -663,6 +711,36 @@ export class InvoiceFormComponent implements OnInit {
     if (ok) {
       this.toast.success(`ออกใบแจ้งหนี้ ${this.docNumber()} เรียบร้อยแล้ว`);
       this.openPreview();
+    }
+  }
+
+  async cancelEditIssued(): Promise<void> {
+    if (!this.recordId()) return;
+    await this.loadExisting(this.recordId()!);
+    this.editingIssued.set(false);
+  }
+
+  async saveIssuedChanges(): Promise<void> {
+    if (!this.recordId() || !this.validate()) return;
+    const ok = await this.confirm.run(
+      {
+        title: 'ยืนยันบันทึกการแก้ไขใบแจ้งหนี้ที่ออกแล้ว?',
+        message: 'ระบบจะอัปเดตข้อมูลเอกสาร ล้างไฟล์ PDF เดิม และสร้างเอกสาร PDF ใหม่ตามข้อมูลล่าสุด',
+        confirmLabel: 'บันทึกการแก้ไข',
+      },
+      async () => {
+        this.saving.set(true);
+        try {
+          const updated = await this.api.updateInvoice(this.recordId()!, this.buildPayload());
+          await this.loadExisting(updated.id);
+          this.editingIssued.set(false);
+        } finally {
+          this.saving.set(false);
+        }
+      },
+    );
+    if (ok) {
+      this.toast.success(`บันทึกการแก้ไขใบแจ้งหนี้ ${this.docNumber()} เรียบร้อยแล้ว`);
     }
   }
 

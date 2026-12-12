@@ -51,6 +51,11 @@ import { ToastService } from '../../shared/toast.service';
               <span>สร้างร่างรอบบิลถัดไป ({{ selectedIds().length }})</span>
             </button>
           }
+          @if (auth.isAdmin()) {
+            <button type="button" class="button danger" (click)="bulkDeleteSelected()">
+              <span>ลบที่เลือก ({{ selectedIds().length }})</span>
+            </button>
+          }
         }
         @if (auth.canWrite()) {
           <a routerLink="/invoices/new" class="button primary">
@@ -386,8 +391,11 @@ export class InvoicesListComponent implements OnInit {
   rowActions(row: any): RowAction[] {
     const actions: RowAction[] = [
       { label: row.status === 'draft' ? 'เปิดดู / แก้ไขร่าง' : 'เปิดดูรายละเอียด', path: ['/invoices', String(row.id)] },
-      { label: 'เปิดดูไฟล์ PDF', run: () => void this.openPdf(row) },
     ];
+    if (this.auth.canWrite() && row.status === 'issued') {
+      actions.push({ label: 'แก้ไขเอกสาร', path: ['/invoices', String(row.id)], queryParams: { edit: '1' } });
+    }
+    actions.push({ label: 'เปิดดูไฟล์ PDF', run: () => void this.openPdf(row) });
 
     if (this.auth.canWrite()) {
       if (row.status === 'draft') {
@@ -491,6 +499,29 @@ export class InvoicesListComponent implements OnInit {
     if (ok) {
       this.selectedIds.update((list) => list.filter((x) => x !== row.id));
       this.toast.success(`ลบใบแจ้งหนี้ ${docLabel} เรียบร้อยแล้ว`);
+      await this.load();
+    }
+  }
+
+  async bulkDeleteSelected(): Promise<void> {
+    const ids = [...this.selectedIds()];
+    if (ids.length === 0) return;
+    const ok = await this.confirm.run(
+      {
+        title: `ยืนยันการลบใบแจ้งหนี้ที่เลือก ${ids.length} รายการถาวร?`,
+        message: 'เอกสารถูกนำออกจากระบบถาวรและเลขที่เอกสารจะสามารถนำกลับมาใช้ซ้ำได้ (หากไม่มีใบเสร็จค้างอยู่)',
+        confirmLabel: `ลบถาวร (${ids.length} ใบ)`,
+        tone: 'danger',
+      },
+      async () => {
+        for (const id of ids) {
+          await this.api.deleteInvoice(id);
+        }
+      },
+    );
+    if (ok) {
+      this.selectedIds.set([]);
+      this.toast.success(`ลบใบแจ้งหนี้ ${ids.length} รายการเรียบร้อยแล้ว`);
       await this.load();
     }
   }
