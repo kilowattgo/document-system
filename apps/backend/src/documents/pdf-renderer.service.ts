@@ -209,6 +209,19 @@ export class PdfRendererService {
     return fs.readFileSync(fullPath);
   }
 
+  deleteStoredPdf(relativeName: string): void {
+    if (!relativeName) return;
+    const fullPath = path.resolve(this.storageDir, relativeName);
+    if (!fullPath.startsWith(this.storageDir) || !fs.existsSync(fullPath)) {
+      return;
+    }
+    try {
+      fs.unlinkSync(fullPath);
+    } catch {
+      // Ignore cleanup errors on delete
+    }
+  }
+
   buildInvoiceHtml(data: InvoiceRenderData, copyMode: 'all' | 'original' = 'all'): string {
     const variants =
       copyMode === 'original'

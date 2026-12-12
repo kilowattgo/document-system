@@ -1,5 +1,6 @@
-import { Component, HostListener, OnInit, inject, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Component, ElementRef, HostListener, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../core/auth.service';
 import { ThemeService } from '../core/theme.service';
 import { ConfirmationDialogComponent } from '../shared/confirmation-dialog.service';
@@ -11,6 +12,7 @@ import { ToastOutletComponent } from '../shared/toast.service';
   selector: 'app-shell',
   standalone: true,
   imports: [
+    FormsModule,
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
@@ -24,48 +26,122 @@ import { ToastOutletComponent } from '../shared/toast.service';
       <a class="skip-link no-print" href="#main">ข้ามไปยังเนื้อหาหลัก</a>
 
       <header class="topbar no-print">
-        <button
-          type="button"
-          class="icon-button menu-toggle"
-          [attr.aria-expanded]="isMobile() ? drawerOpen() : !collapsed()"
-          aria-controls="portal-sidebar"
-          aria-label="สลับแถบเมนู"
-          (click)="toggleSidebar()"
-        >
-          <app-icon name="menu" [size]="20" />
-        </button>
+        <div class="topbar-left">
+          <button
+            type="button"
+            class="sidebar-toggle-btn"
+            [attr.aria-expanded]="isMobile() ? drawerOpen() : !collapsed()"
+            aria-controls="portal-sidebar"
+            aria-label="สลับแถบเมนู"
+            (click)="toggleSidebar()"
+          >
+            <app-icon name="menu" [size]="18" />
+          </button>
 
-        <a class="brand" routerLink="/home">
-          <img src="/images/company-logo.png" alt="Taweesak Hardware" class="brand-logo" />
-          <span class="brand-divider" aria-hidden="true"></span>
-          <span class="brand-context">
-            <span class="brand-name">ร้าน ทวีศักดิ๋ ฮาร์ทแวร์</span>
-            <span class="brand-sub">ระบบออกใบแจ้งหนี้และใบเสร็จรับเงิน</span>
-          </span>
-        </a>
+          <a class="brand" routerLink="/home">
+            <img src="/images/company-logo.png" alt="Taweesak Hardware" class="brand-logo" />
+            <span class="brand-divider" aria-hidden="true"></span>
+            <span class="brand-context">
+              <span class="brand-name">ร้าน ทวีศักดิ๋ ฮาร์ทแวร์</span>
+              <span class="brand-sub">BILLING</span>
+            </span>
+          </a>
+        </div>
+
+        <div class="topbar-search">
+          <div class="topbar-search-box">
+            <span class="topbar-search-ico"><app-icon name="search" [size]="15" /></span>
+            <input
+              #quickSearchInput
+              type="search"
+              placeholder="ค้นหาเมนู, ใบแจ้งหนี้, ใบเสร็จ..."
+              aria-label="ค้นหาด่วน"
+              [ngModel]="quickSearch()"
+              (focus)="searchOpen.set(true)"
+              (ngModelChange)="quickSearch.set($event); searchOpen.set(true)"
+              (keydown.enter)="submitQuickSearch()"
+            />
+            <kbd class="topbar-kbd">Ctrl K</kbd>
+          </div>
+
+          @if (searchOpen()) {
+            <div class="topbar-search-menu" role="listbox" aria-label="เมนูลัด">
+              @for (item of filteredQuickNav(); track item.path) {
+                <button type="button" class="topbar-search-item" (click)="goQuickRoute(item.path)">
+                  <app-icon [name]="item.icon" [size]="15" />
+                  <span>{{ item.label }}</span>
+                </button>
+              } @empty {
+                <div class="topbar-search-empty">กด Enter เพื่อไปหน้ารายการใบแจ้งหนี้</div>
+              }
+            </div>
+          }
+        </div>
 
         <div class="topbar-actions">
           <button
+            class="theme-switch"
             type="button"
-            class="icon-button"
-            [attr.aria-label]="theme.resolvedTheme() === 'dark' ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'"
-            [title]="theme.resolvedTheme() === 'dark' ? 'โหมดสว่าง' : 'โหมดมืด'"
+            role="switch"
+            [class.dark]="isDark()"
+            [attr.aria-checked]="isDark()"
+            aria-label="สลับโหมดสี"
+            [title]="isDark() ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'"
             (click)="theme.toggleLightDark()"
+            (keydown.arrowleft)="setThemeMode('light', $event)"
+            (keydown.arrowright)="setThemeMode('dark', $event)"
           >
-            <app-icon [name]="theme.resolvedTheme() === 'dark' ? 'sun' : 'moon'" [size]="18" />
+            <span class="theme-knob"></span>
+            <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41" />
+            </svg>
+            <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
           </button>
 
-          <div class="user-pill">
-            <span class="avatar">{{ userInitial() }}</span>
-            <span class="user-meta">
-              <span class="user-name">{{ auth.user()?.displayName }}</span>
-              <span class="user-role">{{ roleLabel() }}</span>
-            </span>
+          <div class="user-menu-wrap">
+            <button
+              type="button"
+              class="user-profile-trigger"
+              [attr.aria-expanded]="dropdownOpen()"
+              aria-haspopup="menu"
+              (click)="dropdownOpen.set(!dropdownOpen())"
+            >
+              <span class="avatar">{{ userInitial() }}</span>
+              <span class="user-meta">
+                <span class="user-name">{{ auth.user()?.displayName }}</span>
+                <span class="user-role">{{ roleLabel() }}</span>
+              </span>
+              <span class="chevron-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </span>
+            </button>
+
+            @if (dropdownOpen()) {
+              <div class="user-dropdown-menu" role="menu">
+                <div class="dropdown-header">
+                  <span class="avatar">{{ userInitial() }}</span>
+                  <div class="dropdown-user-info">
+                    <span class="dropdown-name">{{ auth.user()?.displayName }}</span>
+                    <span class="dropdown-sub">{{ auth.user()?.username }} · {{ roleLabel() }}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="signout-btn"
+                  role="menuitem"
+                  (click)="dropdownOpen.set(false); auth.logout()"
+                >
+                  <app-icon name="log-out" [size]="15" />
+                  <span>ออกจากระบบ</span>
+                </button>
+              </div>
+            }
           </div>
-
-          <button type="button" class="icon-button" aria-label="ออกจากระบบ" title="ออกจากระบบ" (click)="auth.logout()">
-            <app-icon name="log-out" [size]="18" />
-          </button>
         </div>
       </header>
 
@@ -166,12 +242,38 @@ import { ToastOutletComponent } from '../shared/toast.service';
   styleUrl: './app-shell.component.scss',
 })
 export class AppShellComponent implements OnInit {
+  private readonly router = inject(Router);
+  private readonly host = inject(ElementRef<HTMLElement>);
   readonly auth = inject(AuthService);
   readonly theme = inject(ThemeService);
 
+  @ViewChild('quickSearchInput') quickSearchInput?: ElementRef<HTMLInputElement>;
+
   readonly collapsed = signal(false);
   readonly drawerOpen = signal(false);
-  readonly isMobile = signal(typeof window !== 'undefined' ? window.innerWidth <= 1100 : false);
+  readonly dropdownOpen = signal(false);
+  readonly isMobile = signal(typeof window !== 'undefined' ? window.innerWidth <= 768 : false);
+  readonly quickSearch = signal('');
+  readonly searchOpen = signal(false);
+  readonly isDark = computed(() => this.theme.resolvedTheme() === 'dark');
+
+  private readonly quickNavItems = [
+    { label: 'แดชบอร์ด (Overview)', path: '/home', icon: 'home', keywords: 'dashboard overview หน้าหลัก แดชบอร์ด' },
+    { label: 'ใบแจ้งหนี้ / วางบิล', path: '/invoices', icon: 'file-text', keywords: 'invoice billing ใบแจ้งหนี้ วางบิล' },
+    { label: 'สร้างใบแจ้งหนี้ใหม่', path: '/invoices/new', icon: 'plus', keywords: 'new invoice สร้างใบแจ้งหนี้' },
+    { label: 'ใบเสร็จ / ใบกำกับภาษี', path: '/bills', icon: 'receipt', keywords: 'bill receipt tax ใบเสร็จ ใบกำกับภาษี' },
+    { label: 'ข้อมูลลูกค้า', path: '/customers', icon: 'users', keywords: 'customer ลูกค้า' },
+    { label: 'สินค้าและบริการ', path: '/products', icon: 'package', keywords: 'product service สินค้า บริการ' },
+    { label: 'ตั้งค่าและประวัติ', path: '/settings', icon: 'settings', keywords: 'settings audit log ตั้งค่า ประวัติ' },
+  ];
+
+  readonly filteredQuickNav = computed(() => {
+    const term = this.quickSearch().trim().toLowerCase();
+    if (!term) return this.quickNavItems;
+    return this.quickNavItems.filter(
+      (item) => item.label.toLowerCase().includes(term) || item.keywords.toLowerCase().includes(term),
+    );
+  });
 
   ngOnInit(): void {
     void this.auth.refreshMe();
@@ -179,14 +281,57 @@ export class AppShellComponent implements OnInit {
 
   @HostListener('window:resize')
   onResize(): void {
-    const mobile = window.innerWidth <= 1100;
+    const mobile = window.innerWidth <= 768;
     this.isMobile.set(mobile);
     if (!mobile) this.drawerOpen.set(false);
   }
 
-  @HostListener('document:keydown.escape')
-  onEsc(): void {
-    if (this.drawerOpen()) this.drawerOpen.set(false);
+  @HostListener('document:keydown', ['$event'])
+  onKeydown(ev: KeyboardEvent): void {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+      ev.preventDefault();
+      this.searchOpen.set(true);
+      this.quickSearchInput?.nativeElement.focus();
+      return;
+    }
+    if (ev.key === 'Escape') {
+      if (this.searchOpen()) this.searchOpen.set(false);
+      if (this.dropdownOpen()) this.dropdownOpen.set(false);
+      if (this.drawerOpen()) this.drawerOpen.set(false);
+    }
+  }
+
+  @HostListener('document:click', ['$event'])
+  onDocClick(ev: MouseEvent): void {
+    const target = ev.target as Node;
+    if (this.searchOpen()) {
+      const searchEl = this.host.nativeElement.querySelector('.topbar-search');
+      if (searchEl && !searchEl.contains(target)) {
+        this.searchOpen.set(false);
+      }
+    }
+    if (this.dropdownOpen()) {
+      const menuEl = this.host.nativeElement.querySelector('.user-menu-wrap');
+      if (menuEl && !menuEl.contains(target)) {
+        this.dropdownOpen.set(false);
+      }
+    }
+  }
+
+  setThemeMode(mode: 'light' | 'dark', ev?: Event): void {
+    ev?.preventDefault();
+    this.theme.setPreference(mode);
+  }
+
+  goQuickRoute(path: string): void {
+    this.searchOpen.set(false);
+    this.quickSearch.set('');
+    void this.router.navigate([path]);
+  }
+
+  submitQuickSearch(): void {
+    const first = this.filteredQuickNav()[0];
+    this.goQuickRoute(first ? first.path : '/invoices');
   }
 
   toggleSidebar(): void {

@@ -54,6 +54,11 @@ interface ItemRow {
                 <span>ออกใบเสร็จ / ใบกำกับภาษี</span>
               </a>
             }
+            @if (auth.isAdmin()) {
+              <button type="button" class="button danger" (click)="deleteDoc()">
+                <span>ลบเอกสาร</span>
+              </button>
+            }
           }
         </div>
       </div>
@@ -676,6 +681,26 @@ export class InvoiceFormComponent implements OnInit {
       },
     );
     if (ok) this.toast.success('ยกเลิกใบแจ้งหนี้เรียบร้อยแล้ว');
+  }
+
+  async deleteDoc(): Promise<void> {
+    if (!this.recordId()) return;
+    const docLabel = this.docNumber() || `#${this.recordId()}`;
+    const ok = await this.confirm.run(
+      {
+        title: 'ยืนยันการลบใบแจ้งหนี้ถาวร?',
+        message: `ต้องการลบเอกสาร ${docLabel} ออกจากระบบถาวรใช่หรือไม่? เลขที่เอกสารนี้จะสามารถนำกลับมาใช้ซ้ำได้`,
+        confirmLabel: 'ลบถาวร',
+        tone: 'danger',
+      },
+      async () => {
+        await this.api.deleteInvoice(this.recordId()!);
+      },
+    );
+    if (ok) {
+      this.toast.success(`ลบใบแจ้งหนี้ ${docLabel} เรียบร้อยแล้ว`);
+      void this.router.navigate(['/invoices']);
+    }
   }
 
   openPreview(): void {

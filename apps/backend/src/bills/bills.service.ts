@@ -692,6 +692,29 @@ export class BillsService {
     });
   }
 
+  async remove(id: number) {
+    const removed = await this.dbService.runInTransaction(async (client) => {
+      const existing = await this.getById(id, client);
+      const linkedInvoiceIds: number[] = (existing.items || [])
+        .map((it: Record<string, any>) => Number(it.invoice_id))
+        .filter((x: number) => Number.isFinite(x) && x > 0);
+
+      await client.query('DELETE FROM idempotency_keys WHERE endpoint = $1', [`issue-bill-${id}`]);
+      await client.query('DELETE FROM bills WHERE id = $1', [id]);
+      await this.recomputeLinkedInvoicePayments(linkedInvoiceIds, client);
+
+      return {
+        deleted: true,
+        id,
+        number: String(existing.number || existing.draft_ref),
+        pdf_path: String(existing.pdf_path || ''),
+      };
+    });
+
+    this.pdfRenderer.deleteStoredPdf(removed.pdf_path);
+    return { deleted: true, id: removed.id, number: removed.number };
+  }
+
   async buildRenderData(id: number): Promise<BillRenderData> {
     const bill = await this.getById(id);
     const company = await this.getCompany();

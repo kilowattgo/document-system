@@ -88,6 +88,62 @@ export class InvoicesService {
     return { period, seq: Number(row!.last_number) };
   }
 
+  /** Ensure custom-typed invoice line items are registered in products so they can be reused later. */
+  private async ensureProductForItem(
+    item: InvoiceItemDto,
+    unitPrice: number,
+    runner: SqlRunner,
+  ): Promise<number | null> {
+    if (item.productId && Number(item.productId) > 0) {
+      return Number(item.productId);
+    }
+    const name = (item.description ?? '').trim();
+    if (!name) return null;
+
+    const existing = await this.dbService.queryOne<{ id: number }>(
+      'SELECT id FROM products WHERE LOWER(TRIM(name)) = LOWER($1) LIMIT 1',
+      [name],
+      runner,
+    );
+    if (existing) {
+      return Number(existing.id);
+    }
+
+    const maxRow = await this.dbService.queryOne<{ max_seq: number | null }>(
+      `SELECT MAX(CAST(SUBSTRING(code FROM '^HW-(\\d+)$') AS INTEGER)) AS max_seq
+       FROM products
+       WHERE code ~ '^HW-\\d+$'`,
+      [],
+      runner,
+    );
+    let nextNum = Number(maxRow?.max_seq || 0) + 1;
+    let code = '';
+    while (true) {
+      const candidate = `HW-${String(nextNum).padStart(3, '0')}`;
+      const used = await this.dbService.queryOne<{ id: number }>(
+        'SELECT id FROM products WHERE code = $1 LIMIT 1',
+        [candidate],
+        runner,
+      );
+      if (!used) {
+        code = candidate;
+        break;
+      }
+      nextNum++;
+    }
+
+    const unit = (item.unit ?? 'ชิ้น').trim() || 'ชิ้น';
+    const price = Math.max(0, Number(unitPrice) || 0);
+    const inserted = await this.dbService.queryOne<{ id: number }>(
+      `INSERT INTO products (code, name, description, unit, default_price, tax_category, active)
+       VALUES ($1, $2, '', $3, $4, 'vat', TRUE)
+       RETURNING id`,
+      [code, name, unit, price],
+      runner,
+    );
+    return Number(inserted!.id);
+  }
+
   async list(query: {
     q?: string;
     status?: string;
@@ -295,13 +351,14 @@ export class InvoicesService {
       for (let idx = 0; idx < dto.items.length; idx++) {
         const item = dto.items[idx];
         const calc = totals.lines[idx];
+        const productId = await this.ensureProductForItem(item, calc.unitPrice, client);
         await client.query(
           `INSERT INTO invoice_items (invoice_id, line_no, product_id, description, qty, unit, unit_price, discount, amount)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [
             invoiceId,
             idx + 1,
-            item.productId || null,
+            productId,
             item.description.trim(),
             calc.qty,
             (item.unit ?? 'ชิ้น').trim() || 'ชิ้น',
@@ -390,13 +447,14 @@ export class InvoicesService {
       for (let idx = 0; idx < dto.items.length; idx++) {
         const item = dto.items[idx];
         const calc = totals.lines[idx];
+        const productId = await this.ensureProductForItem(item, calc.unitPrice, client);
         await client.query(
           `INSERT INTO invoice_items (invoice_id, line_no, product_id, description, qty, unit, unit_price, discount, amount)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [
             id,
             idx + 1,
-            item.productId || null,
+            productId,
             item.description.trim(),
             calc.qty,
             (item.unit ?? 'ชิ้น').trim() || 'ชิ้น',
@@ -547,6 +605,40 @@ export class InvoicesService {
     );
 
     return this.getById(id);
+  }
+
+  async remove(id: number) {
+    const removed = await this.dbService.runInTransaction(async (client) => {
+      const existing = await this.getById(id, client);
+      const activeBill = await this.dbService.queryOne<{ id: number; number: string; draft_ref: string }>(
+        `SELECT b.id, b.number, b.draft_ref
+         FROM bill_items bi
+         JOIN bills b ON b.id = bi.bill_id
+         WHERE bi.invoice_id = $1 AND b.status != 'cancelled'
+         LIMIT 1`,
+        [id],
+        client,
+      );
+      if (activeBill) {
+        throw new BadRequestException(
+          'ไม่สามารถลบใบแจ้งหนี้นี้ได้ เนื่องจากมีใบเสร็จที่อ้างอิงอยู่ กรุณาลบใบเสร็จก่อน',
+        );
+      }
+
+      await client.query('UPDATE bill_items SET invoice_id = NULL WHERE invoice_id = $1', [id]);
+      await client.query('DELETE FROM idempotency_keys WHERE endpoint = $1', [`issue-invoice-${id}`]);
+      await client.query('DELETE FROM invoices WHERE id = $1', [id]);
+
+      return {
+        deleted: true,
+        id,
+        number: String(existing.number || existing.draft_ref),
+        pdf_path: String(existing.pdf_path || ''),
+      };
+    });
+
+    this.pdfRenderer.deleteStoredPdf(removed.pdf_path);
+    return { deleted: true, id: removed.id, number: removed.number };
   }
 
   async duplicate(id: number, userId: number, overrides?: { issueDate?: string; billingPeriod?: string }) {

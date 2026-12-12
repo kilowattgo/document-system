@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Param,
@@ -118,6 +119,21 @@ export class InvoicesController {
       `ยกเลิกใบแจ้งหนี้: ${body?.reason || '-'}`,
     );
     return cancelled;
+  }
+
+  @Roles('admin')
+  @Delete(':id')
+  async remove(@Param('id', ParseIntPipe) id: number, @Req() req: { user: AuthUser }) {
+    const deleted = await this.invoicesService.remove(id);
+    await this.auditService.log(
+      req.user.id,
+      req.user.username,
+      'invoice',
+      id,
+      'delete',
+      `ลบใบแจ้งหนี้ ${deleted.number} (ถาวร)`,
+    );
+    return deleted;
   }
 
   @Roles('admin', 'operator')

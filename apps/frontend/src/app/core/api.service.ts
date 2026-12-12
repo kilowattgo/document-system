@@ -92,6 +92,10 @@ export class ApiService {
     return firstValueFrom(this.http.post<any>(`/api/invoices/${id}/cancel`, { reason }));
   }
 
+  deleteInvoice(id: number) {
+    return firstValueFrom(this.http.delete<{ deleted: boolean; id: number; number: string }>(`/api/invoices/${id}`));
+  }
+
   duplicateInvoice(id: number, body?: { issueDate?: string; billingPeriod?: string }) {
     return firstValueFrom(this.http.post<any>(`/api/invoices/${id}/duplicate`, body ?? {}));
   }
@@ -170,6 +174,10 @@ export class ApiService {
 
   cancelBill(id: number, reason: string) {
     return firstValueFrom(this.http.post<any>(`/api/bills/${id}/cancel`, { reason }));
+  }
+
+  deleteBill(id: number) {
+    return firstValueFrom(this.http.delete<{ deleted: boolean; id: number; number: string }>(`/api/bills/${id}`));
   }
 
   getBillHtml(id: number, copy: 'all' | 'original' = 'all') {

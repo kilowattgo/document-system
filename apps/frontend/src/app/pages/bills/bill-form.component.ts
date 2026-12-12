@@ -46,6 +46,11 @@ interface BillItemRow {
               <app-icon name="file-pdf" [size]="16" />
               <span>บันทึก PDF (2 ชุด)</span>
             </button>
+            @if (auth.isAdmin()) {
+              <button type="button" class="button danger" (click)="deleteDoc()">
+                <span>ลบเอกสาร</span>
+              </button>
+            }
           }
         </div>
       </div>
@@ -639,6 +644,26 @@ export class BillFormComponent implements OnInit {
       },
     );
     if (ok) this.toast.success('ยกเลิกใบเสร็จเรียบร้อยแล้ว');
+  }
+
+  async deleteDoc(): Promise<void> {
+    if (!this.recordId()) return;
+    const docLabel = this.docNumber() || `#${this.recordId()}`;
+    const ok = await this.confirm.run(
+      {
+        title: 'ยืนยันการลบใบเสร็จถาวร?',
+        message: `ต้องการลบเอกสาร ${docLabel} ออกจากระบบถาวรใช่หรือไม่? ยอดชำระของใบแจ้งหนี้ที่อ้างอิงจะถูกคำนวณกลับ และเลขที่เอกสารนี้จะนำกลับมาใช้ซ้ำได้`,
+        confirmLabel: 'ลบถาวร',
+        tone: 'danger',
+      },
+      async () => {
+        await this.api.deleteBill(this.recordId()!);
+      },
+    );
+    if (ok) {
+      this.toast.success(`ลบใบเสร็จ ${docLabel} เรียบร้อยแล้ว`);
+      void this.router.navigate(['/bills']);
+    }
   }
 
   openPreview(): void {
