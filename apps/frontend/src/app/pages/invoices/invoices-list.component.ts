@@ -5,7 +5,9 @@ import { Router, RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { ConfirmationDialogService } from '../../shared/confirmation-dialog.service';
+import { DateRangePickerComponent } from '../../shared/date-range-picker.component';
 import { IconComponent } from '../../shared/icon.component';
+import { PdfPreviewService } from '../../shared/pdf-preview-modal.service';
 import {
   RowAction,
   RowActionMenuComponent,
@@ -22,6 +24,7 @@ import { ToastService } from '../../shared/toast.service';
     RouterLink,
     DecimalPipe,
     IconComponent,
+    DateRangePickerComponent,
     SortHeaderComponent,
     TablePaginatorComponent,
     RowActionMenuComponent,
@@ -86,7 +89,7 @@ import { ToastService } from '../../shared/toast.service';
       </section>
     }
 
-    <section class="panel">
+    <section class="panel overflow-visible">
       <div class="pmts-filters">
         <div class="pmts-filter-head">
           <div class="pmts-search-row">
@@ -132,12 +135,12 @@ import { ToastService } from '../../shared/toast.service';
             </select>
           </label>
           <label>
-            ตั้งแต่วันที่
-            <input type="date" [ngModel]="dateFrom()" (ngModelChange)="dateFrom.set($event); applyFilters()" />
-          </label>
-          <label>
-            ถึงวันที่
-            <input type="date" [ngModel]="dateTo()" (ngModelChange)="dateTo.set($event); applyFilters()" />
+            ช่วงวันที่
+            <app-date-range-picker
+              [from]="dateFrom()"
+              [to]="dateTo()"
+              (rangeChange)="onDateRangeChange($event)"
+            />
           </label>
         </div>
       </div>
@@ -242,6 +245,7 @@ export class InvoicesListComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly confirm = inject(ConfirmationDialogService);
   private readonly toast = inject(ToastService);
+  private readonly pdfPreview = inject(PdfPreviewService);
   readonly auth = inject(AuthService);
 
   readonly items = signal<any[]>([]);
@@ -270,8 +274,7 @@ export class InvoicesListComponent implements OnInit {
     if (this.q().trim()) count++;
     if (this.status() !== 'all') count++;
     if (this.paymentStatus() !== 'all') count++;
-    if (this.dateFrom()) count++;
-    if (this.dateTo()) count++;
+    if (this.dateFrom() || this.dateTo()) count++;
     return count;
   });
 
@@ -291,6 +294,12 @@ export class InvoicesListComponent implements OnInit {
   applyFilters(): void {
     this.page.set(1);
     void this.load();
+  }
+
+  onDateRangeChange(range: { from: string; to: string }): void {
+    this.dateFrom.set(range.from);
+    this.dateTo.set(range.to);
+    this.applyFilters();
   }
 
   clearFilters(): void {
@@ -399,13 +408,15 @@ export class InvoicesListComponent implements OnInit {
     return actions;
   }
 
-  async openPdf(row: any): Promise<void> {
-    try {
-      const blob = await this.api.getInvoicePdfBlob(row.id, 'all', false);
-      this.api.openBlobInTab(blob);
-    } catch {
-      this.toast.error('ไม่สามารถสร้าง PDF ได้');
-    }
+  openPdf(row: any): void {
+    const docNo = String(row.number || row.draft_ref || 'invoice');
+    void this.pdfPreview.open({
+      title: `ใบแจ้งหนี้ ${docNo}`,
+      filename: `${docNo}.pdf`,
+      showCopyToggle: true,
+      allCopyLabel: 'ครบ 3 ชุด (ตามต้นแบบ)',
+      loadPdf: (copy) => this.api.getInvoicePdfBlob(row.id, copy, false),
+    });
   }
 
   async issueRow(row: any): Promise<void> {

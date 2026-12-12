@@ -151,6 +151,14 @@ export class ApiService {
     return firstValueFrom(this.http.post<any>('/api/bills/from-invoices', payload));
   }
 
+  transferBillsFromInvoices(payload: {
+    invoiceIds: number[];
+    issueDate: string;
+    paymentMethod?: 'cash' | 'transfer' | 'cheque';
+  }) {
+    return firstValueFrom(this.http.post<{ created: any[]; count: number }>('/api/bills/transfer-from-invoices', payload));
+  }
+
   updateBill(id: number, payload: any) {
     return firstValueFrom(this.http.patch<any>(`/api/bills/${id}`, payload));
   }

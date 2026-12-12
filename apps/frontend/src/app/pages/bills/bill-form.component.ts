@@ -1,13 +1,13 @@
 import { DecimalPipe } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { VatMode, calculateBillPreview } from '../../core/billing-math';
 import { ConfirmationDialogService } from '../../shared/confirmation-dialog.service';
 import { IconComponent } from '../../shared/icon.component';
+import { PdfPreviewService } from '../../shared/pdf-preview-modal.service';
 import { ToastService } from '../../shared/toast.service';
 
 interface BillItemRow {
@@ -38,9 +38,9 @@ interface BillItemRow {
         <div class="page-actions">
           <a routerLink="/bills" class="button">กลับหน้ารายการ</a>
           @if (recordId()) {
-            <button type="button" class="button" (click)="togglePreview()">
+            <button type="button" class="button" (click)="openPreview()">
               <app-icon name="printer" [size]="16" />
-              <span>{{ showPreview() ? 'ซ่อนตัวอย่างเอกสาร' : 'ตัวอย่าง A4 / พิมพ์' }}</span>
+              <span>ตัวอย่าง A4 / พิมพ์</span>
             </button>
             <button type="button" class="button danger" (click)="downloadPdf('all')">
               <app-icon name="file-pdf" [size]="16" />
@@ -51,30 +51,6 @@ interface BillItemRow {
       </div>
 
       <div class="pmts-card-stack">
-        @if (showPreview() && previewHtml()) {
-          <section class="panel">
-            <div class="panel-heading">
-              <h2>ตัวอย่างเอกสาร A4 ก่อนพิมพ์ ({{ copyMode() === 'all' ? 'ต้นฉบับ + สำเนา' : 'เฉพาะต้นฉบับ' }})</h2>
-              <div class="page-actions">
-                <select [ngModel]="copyMode()" (ngModelChange)="changePreviewMode($event)" style="width: 170px; height: 32px;">
-                  <option value="all">ต้นฉบับ + สำเนา (2 ชุด)</option>
-                  <option value="original">เฉพาะต้นฉบับ (1 ชุด)</option>
-                </select>
-                <button type="button" class="button compact primary" (click)="printIframe()">พิมพ์เอกสาร</button>
-                <button type="button" class="button compact" (click)="downloadPdf(copyMode())">ดาวน์โหลด PDF</button>
-              </div>
-            </div>
-            <div style="background: #525659; padding: 16px; display: flex; justify-content: center;">
-              <iframe
-                id="bill-preview-frame"
-                [srcdoc]="previewHtml()"
-                style="width: 215mm; height: 760px; border: none; background: #fff; box-shadow: var(--mh-shadow-lg);"
-                title="ตัวอย่างใบเสร็จรับเงิน"
-              ></iframe>
-            </div>
-          </section>
-        }
-
         @if (!isLocked()) {
           <section class="panel">
             <div class="panel-heading">
@@ -390,7 +366,7 @@ export class BillFormComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly confirm = inject(ConfirmationDialogService);
   private readonly toast = inject(ToastService);
-  private readonly sanitizer = inject(DomSanitizer);
+  private readonly pdfPreview = inject(PdfPreviewService);
   readonly auth = inject(AuthService);
 
   readonly recordId = signal<number | null>(null);
@@ -418,10 +394,6 @@ export class BillFormComponent implements OnInit {
   readonly whtAmount = signal(0);
 
   readonly items = signal<BillItemRow[]>([]);
-
-  readonly showPreview = signal(false);
-  readonly copyMode = signal<'all' | 'original'>('all');
-  readonly previewHtml = signal<SafeHtml | null>(null);
 
   readonly isLocked = computed(() => this.status() === 'issued' || this.status() === 'cancelled' || !this.auth.canWrite());
 
@@ -618,7 +590,6 @@ export class BillFormComponent implements OnInit {
     );
     if (ok) {
       this.toast.success('บันทึกฉบับร่างเรียบร้อยแล้ว');
-      if (this.showPreview()) await this.loadPreviewHtml();
     }
   }
 
@@ -649,8 +620,7 @@ export class BillFormComponent implements OnInit {
     );
     if (ok) {
       this.toast.success(`ออกใบเสร็จ ${this.docNumber()} เรียบร้อยแล้ว`);
-      this.showPreview.set(true);
-      await this.loadPreviewHtml();
+      this.openPreview();
     }
   }
 
@@ -671,27 +641,17 @@ export class BillFormComponent implements OnInit {
     if (ok) this.toast.success('ยกเลิกใบเสร็จเรียบร้อยแล้ว');
   }
 
-  async togglePreview(): Promise<void> {
-    this.showPreview.update((v) => !v);
-    if (this.showPreview()) {
-      await this.loadPreviewHtml();
-    }
-  }
-
-  async changePreviewMode(mode: 'all' | 'original'): Promise<void> {
-    this.copyMode.set(mode);
-    await this.loadPreviewHtml();
-  }
-
-  private async loadPreviewHtml(): Promise<void> {
-    if (!this.recordId()) return;
-    const res = await this.api.getBillHtml(this.recordId()!, this.copyMode());
-    this.previewHtml.set(this.sanitizer.bypassSecurityTrustHtml(res.html));
-  }
-
-  printIframe(): void {
-    const iframe = document.getElementById('bill-preview-frame') as HTMLIFrameElement | null;
-    iframe?.contentWindow?.print();
+  openPreview(): void {
+    const id = this.recordId();
+    if (!id) return;
+    const docNo = this.docNumber() || 'bill';
+    void this.pdfPreview.open({
+      title: `ใบเสร็จรับเงิน / ใบกำกับภาษี ${docNo}`,
+      filename: `${docNo}.pdf`,
+      showCopyToggle: true,
+      allCopyLabel: 'ต้นฉบับ + สำเนา (2 ชุด)',
+      loadPdf: (copy) => this.api.getBillPdfBlob(id, copy, false),
+    });
   }
 
   async downloadPdf(copy: 'all' | 'original'): Promise<void> {

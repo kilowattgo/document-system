@@ -103,6 +103,31 @@ export class BillsController {
   }
 
   @Roles('admin', 'operator')
+  @Post('transfer-from-invoices')
+  async transferFromInvoices(
+    @Body()
+    body: {
+      invoiceIds: number[];
+      issueDate?: string;
+      paymentMethod?: 'cash' | 'transfer' | 'cheque';
+    },
+    @Req() req: { user: AuthUser },
+  ) {
+    const result = await this.billsService.transferFromInvoices(body, req.user.id);
+    for (const bill of result.created) {
+      await this.auditService.log(
+        req.user.id,
+        req.user.username,
+        'bill',
+        Number(bill.id),
+        'transfer_from_invoice',
+        `Transfer ใบแจ้งหนี้เป็นใบเสร็จ ${bill.number || bill.draft_ref}`,
+      );
+    }
+    return result;
+  }
+
+  @Roles('admin', 'operator')
   @Patch(':id')
   async update(@Param('id', ParseIntPipe) id: number, @Body() body: BillDto, @Req() req: { user: AuthUser }) {
     const updated = await this.billsService.updateDraft(id, body);
