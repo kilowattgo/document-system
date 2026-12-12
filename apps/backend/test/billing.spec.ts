@@ -88,6 +88,7 @@ describe('Invoice & Bill Lifecycle (Docker PostgreSQL)', () => {
       renderHtmlToPdfBuffer: async () => Buffer.from('%PDF-1.4 mock'),
       saveImmutablePdf: (name: string) => name,
       readStoredPdf: () => null,
+      deleteStoredPdf: () => {},
     } as unknown as PdfRendererService;
 
     invoicesService = new InvoicesService(dbService, pdfMock);
@@ -174,5 +175,82 @@ describe('Invoice & Bill Lifecycle (Docker PostgreSQL)', () => {
     );
     assert.equal(nextPeriodRes.createdCount, 1);
     assert.equal(nextPeriodRes.skippedCount, 0);
+  });
+
+  it('allows editing issued invoice and bill, and deleting issued bill reverts payment and frees number', async () => {
+    const invDraft = await invoicesService.createDraft(
+      {
+        customerId: 1,
+        issueDate: '2026-12-12',
+        vatMode: 'exclusive',
+        vatRate: 7,
+        items: [{ description: 'ท่อ PVC 4 นิ้ว', qty: 2, unit: 'เส้น', unitPrice: 500 }],
+      },
+      1,
+    );
+    const invIssued = await invoicesService.issue(invDraft.id, 1);
+    assert.equal(invIssued.number, 'IV2026120001');
+    assert.equal(invIssued.grand_total, 1070);
+
+    const invEdited = await invoicesService.updateDraft(invIssued.id, {
+      customerId: 1,
+      number: 'IV2026120099',
+      issueDate: '2026-12-12',
+      vatMode: 'exclusive',
+      vatRate: 7,
+      items: [{ description: 'ท่อ PVC 4 นิ้ว (แก้ไข)', qty: 3, unit: 'เส้น', unitPrice: 500 }],
+    });
+    assert.equal(invEdited.status, 'issued');
+    assert.equal(invEdited.number, 'IV2026120099');
+    assert.equal(invEdited.grand_total, 1605);
+    assert.equal(invEdited.items[0].description, 'ท่อ PVC 4 นิ้ว (แก้ไข)');
+
+    const billDraft = await billsService.createDraftFromInvoices(
+      { invoiceIds: [invIssued.id], issueDate: '2026-12-12', paymentMethod: 'transfer' },
+      1,
+    );
+    const billIssued = await billsService.issue(billDraft.id, 1);
+    assert.equal(billIssued.number, 'IV2026120099');
+    assert.equal(billIssued.grand_total, 1605);
+
+    const invPaid = await invoicesService.getById(invIssued.id);
+    assert.equal(invPaid.payment_status, 'paid');
+
+    const billEdited = await billsService.updateDraft(billIssued.id, {
+      customerId: 1,
+      number: 'IV2026120099',
+      issueDate: '2026-12-12',
+      paymentDate: '2026-12-12',
+      paymentMethod: 'cash',
+      vatMode: 'exclusive',
+      vatRate: 7,
+      items: [
+        {
+          invoiceId: invIssued.id,
+          invoiceNumber: 'IV2026120099',
+          invoiceDate: '2026-12-12',
+          description: 'ท่อ PVC 4 นิ้ว (แบ่งชำระ)',
+          amount: 1000,
+        },
+      ],
+    });
+    assert.equal(billEdited.status, 'issued');
+    assert.equal(billEdited.payment_method, 'cash');
+    assert.equal(billEdited.grand_total, 1070);
+
+    const invPartial = await invoicesService.getById(invIssued.id);
+    assert.equal(invPartial.payment_status, 'partially_paid');
+
+    await billsService.remove(billIssued.id);
+    const invUnpaid = await invoicesService.getById(invIssued.id);
+    assert.equal(invUnpaid.payment_status, 'unpaid');
+    assert.equal(invUnpaid.paid_amount, 0);
+
+    const billReusedDraft = await billsService.createDraftFromInvoices(
+      { invoiceIds: [invIssued.id], issueDate: '2026-12-12', paymentMethod: 'transfer' },
+      1,
+    );
+    const billReusedIssued = await billsService.issue(billReusedDraft.id, 1);
+    assert.equal(billReusedIssued.number, 'IV2026120099');
   });
 });

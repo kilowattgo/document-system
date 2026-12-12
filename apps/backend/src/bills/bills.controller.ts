@@ -132,7 +132,14 @@ export class BillsController {
   @Patch(':id')
   async update(@Param('id', ParseIntPipe) id: number, @Body() body: BillDto, @Req() req: { user: AuthUser }) {
     const updated = await this.billsService.updateDraft(id, body);
-    await this.auditService.log(req.user.id, req.user.username, 'bill', id, 'update', 'แก้ไขร่างใบเสร็จ/ใบกำกับภาษี');
+    await this.auditService.log(
+      req.user.id,
+      req.user.username,
+      'bill',
+      id,
+      'update',
+      `แก้ไขใบเสร็จ/ใบกำกับภาษี ${updated.number || updated.draft_ref}`,
+    );
     return updated;
   }
 

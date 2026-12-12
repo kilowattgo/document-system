@@ -45,6 +45,11 @@ import { ToastService } from '../../shared/toast.service';
             <app-icon name="archive" [size]="16" />
             <span>ส่งออก PDF ที่เลือก ({{ selectedIds().length }})</span>
           </button>
+          @if (auth.isAdmin()) {
+            <button type="button" class="button danger" (click)="bulkDeleteSelected()">
+              <span>ลบที่เลือก ({{ selectedIds().length }})</span>
+            </button>
+          }
         }
         @if (auth.canWrite()) {
           <button
@@ -581,8 +586,11 @@ export class BillsListComponent implements OnInit {
   rowActions(row: any): RowAction[] {
     const actions: RowAction[] = [
       { label: row.status === 'draft' ? 'เปิดดู / แก้ไขร่าง' : 'เปิดดูรายละเอียด', path: ['/bills', String(row.id)] },
-      { label: 'เปิดดูไฟล์ PDF', run: () => void this.openPdf(row) },
     ];
+    if (this.auth.canWrite() && row.status === 'issued') {
+      actions.push({ label: 'แก้ไขเอกสาร', path: ['/bills', String(row.id)], queryParams: { edit: '1' } });
+    }
+    actions.push({ label: 'เปิดดูไฟล์ PDF', run: () => void this.openPdf(row) });
     if (this.auth.canWrite()) {
       if (row.status === 'draft') {
         actions.push({ label: 'ออกเอกสารจริง (Issue)', run: () => void this.issueRow(row) });
@@ -660,6 +668,30 @@ export class BillsListComponent implements OnInit {
     if (ok) {
       this.selectedIds.update((list) => list.filter((x) => x !== row.id));
       this.toast.success(`ลบใบเสร็จ ${docLabel} เรียบร้อยแล้ว`);
+      await this.load();
+    }
+  }
+
+  async bulkDeleteSelected(): Promise<void> {
+    const ids = [...this.selectedIds()];
+    if (ids.length === 0) return;
+    const ok = await this.confirm.run(
+      {
+        title: `ยืนยันการลบใบเสร็จที่เลือก ${ids.length} รายการถาวร?`,
+        message:
+          'เอกสารถูกนำออกจากระบบถาวร ยอดชำระของใบแจ้งหนี้ที่อ้างอิงจะถูกคำนวณกลับ และเลขที่เอกสารจะนำกลับมาใช้ซ้ำได้',
+        confirmLabel: `ลบถาวร (${ids.length} ใบ)`,
+        tone: 'danger',
+      },
+      async () => {
+        for (const id of ids) {
+          await this.api.deleteBill(id);
+        }
+      },
+    );
+    if (ok) {
+      this.selectedIds.set([]);
+      this.toast.success(`ลบใบเสร็จ ${ids.length} รายการเรียบร้อยแล้ว`);
       await this.load();
     }
   }

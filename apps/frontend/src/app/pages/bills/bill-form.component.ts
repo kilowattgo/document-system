@@ -46,6 +46,11 @@ interface BillItemRow {
               <app-icon name="file-pdf" [size]="16" />
               <span>บันทึก PDF (2 ชุด)</span>
             </button>
+            @if (status() === 'issued' && auth.canWrite() && !editingIssued()) {
+              <button type="button" class="button primary" (click)="editingIssued.set(true)">
+                <span>แก้ไขเอกสาร</span>
+              </button>
+            }
             @if (auth.isAdmin()) {
               <button type="button" class="button danger" (click)="deleteDoc()">
                 <span>ลบเอกสาร</span>
@@ -56,7 +61,7 @@ interface BillItemRow {
       </div>
 
       <div class="pmts-card-stack">
-        @if (!isLocked()) {
+        @if (!isLocked() && status() !== 'issued') {
           <section class="panel">
             <div class="panel-heading">
               <h2>1. เลือกใบแจ้งหนี้ที่ต้องการดึงข้อมูล (เฉพาะรายการที่ออกแล้วและรอรับชำระ)</h2>
@@ -113,8 +118,10 @@ interface BillItemRow {
         <section class="panel">
           <div class="panel-heading">
             <h2>2. ข้อมูลลูกค้าและวันที่เอกสาร</h2>
-            @if (isLocked()) {
-              <span class="badge badge-primary">เอกสารที่ออกแล้วไม่สามารถแก้ไขทับได้ (Snapshot)</span>
+            @if (status() === 'issued' && editingIssued()) {
+              <span class="badge badge-warning">กำลังแก้ไขเอกสารที่ออกแล้ว</span>
+            } @else if (isLocked() && status() === 'issued') {
+              <span class="badge badge-primary">กดปุ่ม "แก้ไขเอกสาร" เพื่อแก้ไขข้อมูล</span>
             }
           </div>
           <div class="form-section">
@@ -166,6 +173,12 @@ interface BillItemRow {
         <section class="panel">
           <div class="panel-heading">
             <h2>3. รายการที่ดึงจากใบแจ้งหนี้</h2>
+            @if (!isLocked()) {
+              <button type="button" class="button compact" (click)="addItem()">
+                <app-icon name="plus" [size]="14" />
+                <span>เพิ่มรายการ</span>
+              </button>
+            }
           </div>
           <div class="table-scroll">
             <table class="data-table">
@@ -176,13 +189,27 @@ interface BillItemRow {
                   <th style="width: 150px;">เลขที่ใบแจ้งหนี้</th>
                   <th style="width: 145px;">วันที่ใบแจ้งหนี้</th>
                   <th class="number" style="width: 140px;">จำนวนเงิน (ก่อน VAT)</th>
+                  @if (!isLocked()) {
+                    <th style="width: 56px;"></th>
+                  }
                 </tr>
               </thead>
               <tbody>
                 @for (row of items(); track $index; let i = $index) {
                   <tr>
                     <td>{{ i + 1 }}</td>
-                    <td>{{ row.description }}</td>
+                    <td>
+                      @if (isLocked()) {
+                        {{ row.description }}
+                      } @else {
+                        <input
+                          type="text"
+                          style="height: 32px; font-size: 12px;"
+                          [ngModel]="row.description"
+                          (ngModelChange)="updateRow(i, { description: $event })"
+                        />
+                      }
+                    </td>
                     <td>{{ row.invoiceNumber || '—' }}</td>
                     <td>{{ row.invoiceDate || '—' }}</td>
                     <td class="number">
@@ -199,10 +226,23 @@ interface BillItemRow {
                         />
                       }
                     </td>
+                    @if (!isLocked()) {
+                      <td>
+                        <button
+                          type="button"
+                          class="icon-button"
+                          aria-label="ลบแถว"
+                          [disabled]="items().length <= 1"
+                          (click)="removeItem(i)"
+                        >
+                          <app-icon name="x" [size]="15" />
+                        </button>
+                      </td>
+                    }
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="5" class="empty-state">ยังไม่ได้ดึงรายการจากใบแจ้งหนี้</td>
+                    <td [attr.colspan]="isLocked() ? 5 : 6" class="empty-state">ยังไม่ได้ดึงรายการจากใบแจ้งหนี้</td>
                   </tr>
                 }
               </tbody>
@@ -296,17 +336,35 @@ interface BillItemRow {
             </div>
           </div>
 
-          @if (auth.canWrite()) {
+          @if (auth.canWrite() || (recordId() && auth.isAdmin())) {
             <div class="form-footer">
-              @if (!isLocked()) {
+              @if (status() === 'issued' && editingIssued()) {
+                <button type="button" class="button" [disabled]="saving()" (click)="cancelEditIssued()">
+                  ยกเลิกการแก้ไข
+                </button>
+                <button type="button" class="button primary" [disabled]="saving() || items().length === 0" (click)="saveIssuedChanges()">
+                  {{ saving() ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข' }}
+                </button>
+              } @else if (!isLocked()) {
                 <button type="button" class="button" [disabled]="saving() || items().length === 0" (click)="saveDraft()">
                   {{ saving() ? 'กำลังบันทึก...' : 'บันทึกฉบับร่าง' }}
                 </button>
                 <button type="button" class="button primary" [disabled]="saving() || items().length === 0" (click)="saveAndIssue()">
                   บันทึกและออกใบเสร็จจริง (Issue)
                 </button>
+                @if (recordId() && auth.isAdmin()) {
+                  <button type="button" class="button danger" (click)="deleteDoc()">ลบเอกสาร</button>
+                }
               } @else if (status() === 'issued') {
-                <button type="button" class="button danger" (click)="cancelDoc()">ยกเลิกใบเสร็จ</button>
+                @if (auth.canWrite()) {
+                  <button type="button" class="button" (click)="editingIssued.set(true)">แก้ไขเอกสาร</button>
+                  <button type="button" class="button danger" (click)="cancelDoc()">ยกเลิกใบเสร็จ</button>
+                }
+                @if (auth.isAdmin()) {
+                  <button type="button" class="button danger" (click)="deleteDoc()">ลบเอกสาร</button>
+                }
+              } @else if (recordId() && auth.isAdmin()) {
+                <button type="button" class="button danger" (click)="deleteDoc()">ลบเอกสาร</button>
               }
             </div>
           }
@@ -378,6 +436,7 @@ export class BillFormComponent implements OnInit {
   readonly status = signal<'new' | 'draft' | 'issued' | 'cancelled'>('new');
   readonly docNumber = signal('');
   readonly saving = signal(false);
+  readonly editingIssued = signal(false);
 
   readonly customers = signal<any[]>([]);
   readonly customerId = signal<number | null>(null);
@@ -400,7 +459,9 @@ export class BillFormComponent implements OnInit {
 
   readonly items = signal<BillItemRow[]>([]);
 
-  readonly isLocked = computed(() => this.status() === 'issued' || this.status() === 'cancelled' || !this.auth.canWrite());
+  readonly isLocked = computed(
+    () => !this.auth.canWrite() || this.status() === 'cancelled' || (this.status() === 'issued' && !this.editingIssued()),
+  );
 
   readonly selectedCustomer = computed(() =>
     this.customers().find((c) => c.id == this.customerId()) ?? null,
@@ -428,6 +489,9 @@ export class BillFormComponent implements OnInit {
     const idParam = this.route.snapshot.paramMap.get('id');
     if (idParam && idParam !== 'new') {
       await this.loadExisting(Number(idParam));
+      if (this.route.snapshot.queryParamMap.get('edit') === '1' && this.status() === 'issued' && this.auth.canWrite()) {
+        this.editingIssued.set(true);
+      }
       return;
     }
 
@@ -533,8 +597,30 @@ export class BillFormComponent implements OnInit {
     this.toast.success(`ดึงรายการจากใบแจ้งหนี้ ${ids.length} ใบเรียบร้อยแล้ว`);
   }
 
+  updateRow(index: number, patch: Partial<BillItemRow>): void {
+    this.items.update((list) => list.map((row, idx) => (idx === index ? { ...row, ...patch } : row)));
+  }
+
   updateRowAmount(index: number, amount: number): void {
-    this.items.update((list) => list.map((row, idx) => (idx === index ? { ...row, amount } : row)));
+    this.updateRow(index, { amount });
+  }
+
+  addItem(): void {
+    const first = this.items()[0];
+    this.items.update((list) => [
+      ...list,
+      {
+        invoiceId: first?.invoiceId ?? null,
+        invoiceNumber: first?.invoiceNumber ?? '',
+        invoiceDate: first?.invoiceDate ?? '',
+        description: '',
+        amount: 0,
+      },
+    ]);
+  }
+
+  removeItem(index: number): void {
+    this.items.update((list) => list.filter((_, idx) => idx !== index));
   }
 
   private buildPayload() {
@@ -626,6 +712,36 @@ export class BillFormComponent implements OnInit {
     if (ok) {
       this.toast.success(`ออกใบเสร็จ ${this.docNumber()} เรียบร้อยแล้ว`);
       this.openPreview();
+    }
+  }
+
+  async cancelEditIssued(): Promise<void> {
+    if (!this.recordId()) return;
+    await this.loadExisting(this.recordId()!);
+    this.editingIssued.set(false);
+  }
+
+  async saveIssuedChanges(): Promise<void> {
+    if (!this.recordId() || !this.validate()) return;
+    const ok = await this.confirm.run(
+      {
+        title: 'ยืนยันบันทึกการแก้ไขใบเสร็จ / ใบกำกับภาษีที่ออกแล้ว?',
+        message: 'ระบบจะอัปเดตข้อมูลเอกสาร คำนวณยอดชำระใบแจ้งหนี้อ้างอิงใหม่ ล้างไฟล์ PDF เดิม และสร้างเอกสารใหม่',
+        confirmLabel: 'บันทึกการแก้ไข',
+      },
+      async () => {
+        this.saving.set(true);
+        try {
+          const updated = await this.api.updateBill(this.recordId()!, this.buildPayload());
+          await this.loadExisting(updated.id);
+          this.editingIssued.set(false);
+        } finally {
+          this.saving.set(false);
+        }
+      },
+    );
+    if (ok) {
+      this.toast.success(`บันทึกการแก้ไขใบเสร็จ ${this.docNumber()} เรียบร้อยแล้ว`);
     }
   }
 

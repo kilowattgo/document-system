@@ -8,7 +8,7 @@ import * as ExcelJS from 'exceljs';
 import archiver from 'archiver';
 import { PassThrough } from 'node:stream';
 import { DatabaseService, SqlRunner } from '../database/database.service';
-import { calculateInvoiceTotals, VatMode } from '../common/billing-math';
+import { calculateInvoiceTotals, toSatang, VatMode } from '../common/billing-math';
 import {
   CompanySnapshot,
   CustomerSnapshot,
@@ -375,12 +375,13 @@ export class InvoicesService {
 
   async updateDraft(id: number, dto: InvoiceDto) {
     const existing = await this.getById(id);
-    if (existing.status !== 'draft') {
-      throw new BadRequestException('เอกสารที่ออกแล้วหรือยกเลิกแล้วไม่สามารถแก้ไขได้');
+    if (existing.status === 'cancelled') {
+      throw new BadRequestException('เอกสารที่ยกเลิกแล้วไม่สามารถแก้ไขได้');
     }
     if (!dto.customerId) throw new BadRequestException('กรุณาเลือกลูกค้า');
     if (!dto.items || dto.items.length === 0) throw new BadRequestException('กรุณาเพิ่มรายการสินค้าอย่างน้อย 1 รายการ');
 
+    const isIssued = existing.status === 'issued';
     const company = await this.getCompany();
     const customer = await this.getCustomer(dto.customerId);
     const issueDate = dto.issueDate || String(existing.issue_date);
@@ -397,10 +398,15 @@ export class InvoicesService {
       whtRate: dto.whtRate ?? 0,
     });
 
-    const customNumber =
-      dto.number !== undefined ? dto.number.trim() || null : existing.number ? String(existing.number) : null;
+    const customNumber = isIssued
+      ? (dto.number ?? '').trim() || String(existing.number || '')
+      : dto.number !== undefined
+        ? dto.number.trim() || null
+        : existing.number
+          ? String(existing.number)
+          : null;
 
-    return this.dbService.runInTransaction(async (client) => {
+    const updated = await this.dbService.runInTransaction(async (client) => {
       if (customNumber) {
         const dup = await this.dbService.queryOne<{ id: number }>(
           'SELECT id FROM invoices WHERE company_id = $1 AND number = $2 AND id != $3',
@@ -410,38 +416,115 @@ export class InvoicesService {
         if (dup) {
           throw new ConflictException(`เลขที่เอกสาร ${customNumber} ถูกใช้งานแล้ว`);
         }
+        if (isIssued) {
+          const prefix = String(company.invoice_prefix || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const seqMatch = customNumber.match(new RegExp(`^${prefix}(\\d{6})(\\d+)$`));
+          if (seqMatch) {
+            await client.query(
+              `INSERT INTO document_sequences (company_id, document_type, period, last_number)
+               VALUES ($1, 'invoice', $2, $3)
+               ON CONFLICT (company_id, document_type, period)
+               DO UPDATE SET last_number = GREATEST(document_sequences.last_number, EXCLUDED.last_number)`,
+              [Number(company.id), seqMatch[1], Number(seqMatch[2])],
+            );
+          }
+        }
       }
 
-      await client.query(
-        `UPDATE invoices SET
-          customer_id = $1, number = $2, po_number = $3, issue_date = $4, due_date = $5, credit_term_days = $6,
-          billing_period = $7, vat_mode = $8, vat_rate = $9, wht_rate = $10, invoice_discount = $11,
-          subtotal = $12, taxable_base = $13, vat_amount = $14, grand_total = $15, wht_amount = $16,
-          net_total = $17, amount_in_words_th = $18, notes = $19, updated_at = NOW()
-         WHERE id = $20`,
-        [
-          Number(customer.id),
-          customNumber,
-          (dto.poNumber ?? '').trim(),
-          issueDate,
-          dueDate,
-          creditTermDays,
-          billingPeriod,
-          dto.vatMode ?? 'exclusive',
-          totals.vatRate,
-          totals.whtRate,
-          totals.invoiceDiscount,
-          totals.subtotal,
-          totals.taxableBase,
-          totals.vatAmount,
-          totals.grandTotal,
-          totals.whtAmount,
-          totals.netTotal,
-          totals.amountInWordsTh,
-          dto.notes ?? '',
-          id,
-        ],
-      );
+      if (isIssued) {
+        const companySnapshot: CompanySnapshot = {
+          name_th: String(company.name_th),
+          name_en: String(company.name_en),
+          address: String(company.address),
+          tax_id: String(company.tax_id),
+          branch: String(company.branch),
+          tel: String(company.tel),
+          email: String(company.email),
+          logo_data_url: String(company.logo_data_url || ''),
+          signature_data_url: String(company.signature_data_url || ''),
+        };
+        const customerSnapshot: CustomerSnapshot = {
+          name: String(customer.name),
+          address: String(customer.address),
+          tax_id: String(customer.tax_id),
+          branch_type: (customer.branch_type as 'head_office' | 'branch') || 'head_office',
+          branch_code: String(customer.branch_code || ''),
+        };
+        const paidAmount = Math.min(totals.grandTotal, Number(existing.paid_amount || 0));
+        const paidSatang = toSatang(paidAmount);
+        const targetSatang = toSatang(totals.grandTotal);
+        const paymentStatus =
+          paidSatang <= 0 ? 'unpaid' : paidSatang >= targetSatang - 1 ? 'paid' : 'partially_paid';
+
+        await client.query(
+          `UPDATE invoices SET
+            customer_id = $1, number = $2, po_number = $3, issue_date = $4, due_date = $5, credit_term_days = $6,
+            billing_period = $7, vat_mode = $8, vat_rate = $9, wht_rate = $10, invoice_discount = $11,
+            subtotal = $12, taxable_base = $13, vat_amount = $14, grand_total = $15, wht_amount = $16,
+            net_total = $17, amount_in_words_th = $18, notes = $19,
+            customer_snapshot = $20, company_snapshot = $21, paid_amount = $22, payment_status = $23,
+            pdf_path = '', updated_at = NOW()
+           WHERE id = $24`,
+          [
+            Number(customer.id),
+            customNumber,
+            (dto.poNumber ?? '').trim(),
+            issueDate,
+            dueDate,
+            creditTermDays,
+            billingPeriod,
+            dto.vatMode ?? 'exclusive',
+            totals.vatRate,
+            totals.whtRate,
+            totals.invoiceDiscount,
+            totals.subtotal,
+            totals.taxableBase,
+            totals.vatAmount,
+            totals.grandTotal,
+            totals.whtAmount,
+            totals.netTotal,
+            totals.amountInWordsTh,
+            dto.notes ?? '',
+            JSON.stringify(customerSnapshot),
+            JSON.stringify(companySnapshot),
+            paidAmount,
+            paymentStatus,
+            id,
+          ],
+        );
+        await client.query('DELETE FROM idempotency_keys WHERE endpoint = $1', [`issue-invoice-${id}`]);
+      } else {
+        await client.query(
+          `UPDATE invoices SET
+            customer_id = $1, number = $2, po_number = $3, issue_date = $4, due_date = $5, credit_term_days = $6,
+            billing_period = $7, vat_mode = $8, vat_rate = $9, wht_rate = $10, invoice_discount = $11,
+            subtotal = $12, taxable_base = $13, vat_amount = $14, grand_total = $15, wht_amount = $16,
+            net_total = $17, amount_in_words_th = $18, notes = $19, updated_at = NOW()
+           WHERE id = $20`,
+          [
+            Number(customer.id),
+            customNumber,
+            (dto.poNumber ?? '').trim(),
+            issueDate,
+            dueDate,
+            creditTermDays,
+            billingPeriod,
+            dto.vatMode ?? 'exclusive',
+            totals.vatRate,
+            totals.whtRate,
+            totals.invoiceDiscount,
+            totals.subtotal,
+            totals.taxableBase,
+            totals.vatAmount,
+            totals.grandTotal,
+            totals.whtAmount,
+            totals.netTotal,
+            totals.amountInWordsTh,
+            dto.notes ?? '',
+            id,
+          ],
+        );
+      }
 
       await client.query('DELETE FROM invoice_items WHERE invoice_id = $1', [id]);
       for (let idx = 0; idx < dto.items.length; idx++) {
@@ -467,6 +550,12 @@ export class InvoicesService {
 
       return this.getById(id, client);
     });
+
+    if (isIssued && existing.pdf_path) {
+      this.pdfRenderer.deleteStoredPdf(String(existing.pdf_path));
+    }
+
+    return updated;
   }
 
   async issue(id: number, userId: number, idempotencyKey?: string) {

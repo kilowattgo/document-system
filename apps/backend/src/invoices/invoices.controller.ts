@@ -22,7 +22,7 @@ export class InvoicesController {
   constructor(
     private readonly invoicesService: InvoicesService,
     private readonly auditService: AuditService,
-  ) {}
+  ) { }
 
   @Get()
   list(@Query() query: Record<string, string>) {
@@ -83,7 +83,14 @@ export class InvoicesController {
   @Patch(':id')
   async update(@Param('id', ParseIntPipe) id: number, @Body() body: InvoiceDto, @Req() req: { user: AuthUser }) {
     const updated = await this.invoicesService.updateDraft(id, body);
-    await this.auditService.log(req.user.id, req.user.username, 'invoice', id, 'update', 'แก้ไขร่างใบแจ้งหนี้');
+    await this.auditService.log(
+      req.user.id,
+      req.user.username,
+      'invoice',
+      id,
+      'update',
+      `แก้ไขใบแจ้งหนี้ ${updated.number || updated.draft_ref}`,
+    );
     return updated;
   }
 
