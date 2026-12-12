@@ -258,6 +258,40 @@ export class BillsService {
     );
   }
 
+  async transferFromInvoices(
+    input: {
+      invoiceIds: number[];
+      issueDate?: string;
+      paymentMethod?: 'cash' | 'transfer' | 'cheque';
+    },
+    userId: number,
+  ) {
+    const uniqueIds = [...new Set((input.invoiceIds || []).map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0))];
+    if (uniqueIds.length === 0) {
+      throw new BadRequestException('กรุณาเลือกใบแจ้งหนี้อย่างน้อย 1 ใบ');
+    }
+
+    const issueDate = (input.issueDate || '').trim() || new Date().toISOString().slice(0, 10);
+    const paymentMethod = input.paymentMethod || 'transfer';
+    const created: Array<Record<string, any>> = [];
+
+    for (const invId of uniqueIds) {
+      const draft = await this.createDraftFromInvoices(
+        {
+          invoiceIds: [invId],
+          issueDate,
+          paymentDate: issueDate,
+          paymentMethod,
+        },
+        userId,
+      );
+      const issued = await this.issue(Number(draft.id), userId);
+      created.push(issued);
+    }
+
+    return { created, count: created.length };
+  }
+
   async createDraft(dto: BillDto, userId: number) {
     if (!dto.customerId) throw new BadRequestException('กรุณาเลือกลูกค้า');
     if (!dto.items || dto.items.length === 0) throw new BadRequestException('กรุณาเพิ่มรายการอย่างน้อย 1 รายการ');

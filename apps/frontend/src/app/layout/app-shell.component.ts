@@ -4,6 +4,7 @@ import { AuthService } from '../core/auth.service';
 import { ThemeService } from '../core/theme.service';
 import { ConfirmationDialogComponent } from '../shared/confirmation-dialog.service';
 import { IconComponent } from '../shared/icon.component';
+import { PdfPreviewModalComponent } from '../shared/pdf-preview-modal.service';
 import { ToastOutletComponent } from '../shared/toast.service';
 
 @Component({
@@ -15,6 +16,7 @@ import { ToastOutletComponent } from '../shared/toast.service';
     RouterLinkActive,
     IconComponent,
     ConfirmationDialogComponent,
+    PdfPreviewModalComponent,
     ToastOutletComponent,
   ],
   template: `
@@ -157,6 +159,7 @@ import { ToastOutletComponent } from '../shared/toast.service';
       </main>
 
       <app-confirm-dialog class="no-print" />
+      <app-pdf-preview-modal class="no-print" />
       <app-toast-outlet class="no-print" />
     </div>
   `,

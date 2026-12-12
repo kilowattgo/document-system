@@ -5,7 +5,9 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { ConfirmationDialogService } from '../../shared/confirmation-dialog.service';
+import { DateRangePickerComponent } from '../../shared/date-range-picker.component';
 import { IconComponent } from '../../shared/icon.component';
+import { PdfPreviewService } from '../../shared/pdf-preview-modal.service';
 import {
   RowAction,
   RowActionMenuComponent,
@@ -22,6 +24,7 @@ import { ToastService } from '../../shared/toast.service';
     RouterLink,
     DecimalPipe,
     IconComponent,
+    DateRangePickerComponent,
     SortHeaderComponent,
     TablePaginatorComponent,
     RowActionMenuComponent,
@@ -44,9 +47,18 @@ import { ToastService } from '../../shared/toast.service';
           </button>
         }
         @if (auth.canWrite()) {
-          <button type="button" class="button primary" (click)="openInvoicePicker()">
+          <button
+            type="button"
+            class="button primary"
+            [disabled]="pickerOpen() && pickedInvIds().length > 1"
+            (click)="openInvoicePicker()"
+          >
             <app-icon name="receipt" [size]="16" />
             <span>ดึงใบแจ้งหนี้มาออกใบเสร็จ</span>
+          </button>
+          <button type="button" class="button success" (click)="openInvoicePicker()">
+            <app-icon name="copy" [size]="16" />
+            <span>Transfer จากใบแจ้งหนี้</span>
           </button>
         }
       </div>
@@ -55,19 +67,21 @@ import { ToastService } from '../../shared/toast.service';
     @if (pickerOpen()) {
       <section class="panel" style="margin-bottom: 16px;">
         <div class="panel-heading">
-          <h2>เลือกใบแจ้งหนี้ที่ออกแล้วเพื่อดึงข้อมูลมาออกใบเสร็จ / ใบกำกับภาษี</h2>
-          <button type="button" class="button compact" (click)="pickerOpen.set(false)">ปิด</button>
+          <h2>เลือกใบแจ้งหนี้ที่ออกแล้วเพื่อดึงข้อมูลหรือ Transfer เป็นใบเสร็จรับเงิน / ใบกำกับภาษี</h2>
+          <button type="button" class="button compact" (click)="closePicker()">ปิด</button>
         </div>
         <div class="pmts-filters">
-          <div class="pmts-search-row">
-            <div class="input-icon">
-              <span class="leading-icon"><app-icon name="search" [size]="15" /></span>
-              <input
-                type="search"
-                placeholder="ค้นหาเลขที่ใบแจ้งหนี้ หรือชื่อลูกค้า..."
-                [ngModel]="invSearch()"
-                (ngModelChange)="invSearch.set($event)"
-              />
+          <div class="pmts-filter-head">
+            <div class="pmts-search-row">
+              <div class="input-icon">
+                <span class="leading-icon"><app-icon name="search" [size]="15" /></span>
+                <input
+                  type="search"
+                  placeholder="ค้นหาเลขที่ใบแจ้งหนี้ หรือชื่อลูกค้า..."
+                  [ngModel]="invSearch()"
+                  (ngModelChange)="invSearch.set($event)"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -75,7 +89,14 @@ import { ToastService } from '../../shared/toast.service';
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width: 40px;">เลือก</th>
+                <th style="width: 40px;">
+                  <input
+                    type="checkbox"
+                    aria-label="เลือกใบแจ้งหนี้ทั้งหมด"
+                    [checked]="allPickedSelected()"
+                    (change)="togglePickAll($event)"
+                  />
+                </th>
                 <th>เลขที่ใบแจ้งหนี้</th>
                 <th>วันที่</th>
                 <th>ลูกค้า</th>
@@ -116,20 +137,53 @@ import { ToastService } from '../../shared/toast.service';
           </table>
         </div>
         <div class="form-footer">
-          <button type="button" class="button" (click)="pickerOpen.set(false)">ยกเลิก</button>
+          <button type="button" class="button" (click)="closePicker()">ยกเลิก</button>
           <button
             type="button"
             class="button primary"
-            [disabled]="pickedInvIds().length === 0"
+            [disabled]="pickedInvIds().length !== 1"
             (click)="goCreateFromPicked()"
           >
-            ออกใบเสร็จจากใบแจ้งหนี้ที่เลือก ({{ pickedInvIds().length }} ใบ)
+            ดึงใบแจ้งหนี้มาออกใบเสร็จ ({{ pickedInvIds().length }} ใบ)
+          </button>
+          <button
+            type="button"
+            class="button success"
+            [disabled]="pickedInvIds().length === 0 || transferring()"
+            (click)="openTransferDateBox()"
+          >
+            Transfer เป็นใบเสร็จ ({{ pickedInvIds().length }} ใบ)
           </button>
         </div>
+
+        @if (transferPanelOpen()) {
+          <div class="form-section" style="border-top: 1px solid var(--mh-border); background: var(--mh-surface-subtle, rgba(0,0,0,0.02));">
+            <div class="form-grid" style="align-items: end;">
+              <label>
+                วันที่ที่ต้องการออกใบเสร็จ (Bill Date) *
+                <input type="date" [(ngModel)]="transferIssueDate" [disabled]="transferring()" />
+              </label>
+              <div style="font-size: 12px; color: var(--mh-muted); padding-bottom: 8px;">
+                ระบบจะสร้างและออกใบเสร็จแยกตามแต่ละใบแจ้งหนี้ที่เลือก ({{ pickedInvIds().length }} ใบแจ้งหนี้ → {{ pickedInvIds().length }} ใบเสร็จ) โดยใช้วันที่ที่ระบุ
+              </div>
+            </div>
+            <div class="form-footer" style="padding: 12px 0 0; border-top: none;">
+              <button type="button" class="button" [disabled]="transferring()" (click)="transferPanelOpen.set(false)">ยกเลิก</button>
+              <button
+                type="button"
+                class="button success"
+                [disabled]="!transferIssueDate || transferring()"
+                (click)="confirmTransfer()"
+              >
+                {{ transferring() ? 'กำลัง Transfer...' : 'ยืนยัน Transfer (' + pickedInvIds().length + ' ใบ)' }}
+              </button>
+            </div>
+          </div>
+        }
       </section>
     }
 
-    <section class="panel">
+    <section class="panel overflow-visible">
       <div class="pmts-filters">
         <div class="pmts-filter-head">
           <div class="pmts-search-row">
@@ -173,12 +227,12 @@ import { ToastService } from '../../shared/toast.service';
             </select>
           </label>
           <label>
-            ตั้งแต่วันที่
-            <input type="date" [ngModel]="dateFrom()" (ngModelChange)="dateFrom.set($event); applyFilters()" />
-          </label>
-          <label>
-            ถึงวันที่
-            <input type="date" [ngModel]="dateTo()" (ngModelChange)="dateTo.set($event); applyFilters()" />
+            ช่วงวันที่
+            <app-date-range-picker
+              [from]="dateFrom()"
+              [to]="dateTo()"
+              (rangeChange)="onDateRangeChange($event)"
+            />
           </label>
         </div>
       </div>
@@ -278,6 +332,7 @@ export class BillsListComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly confirm = inject(ConfirmationDialogService);
   private readonly toast = inject(ToastService);
+  private readonly pdfPreview = inject(PdfPreviewService);
   readonly auth = inject(AuthService);
 
   readonly items = signal<any[]>([]);
@@ -300,6 +355,17 @@ export class BillsListComponent implements OnInit {
   readonly availableInvoices = signal<any[]>([]);
   readonly pickedInvIds = signal<number[]>([]);
   readonly invSearch = signal('');
+  readonly transferPanelOpen = signal(false);
+  readonly transferring = signal(false);
+  transferIssueDate = this.todayLocalIso();
+
+  private todayLocalIso(): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
 
   private debounceTimer: any;
 
@@ -320,8 +386,7 @@ export class BillsListComponent implements OnInit {
     if (this.q().trim()) count++;
     if (this.status() !== 'all') count++;
     if (this.paymentMethod() !== 'all') count++;
-    if (this.dateFrom()) count++;
-    if (this.dateTo()) count++;
+    if (this.dateFrom() || this.dateTo()) count++;
     return count;
   });
 
@@ -335,6 +400,8 @@ export class BillsListComponent implements OnInit {
   async openInvoicePicker(): Promise<void> {
     this.pickerOpen.set(true);
     this.pickedInvIds.set([]);
+    this.transferPanelOpen.set(false);
+    this.transferIssueDate = this.todayLocalIso();
     this.pickerLoading.set(true);
     try {
       const res = await this.api.listInvoices({ status: 'issued', pageSize: 100 });
@@ -344,30 +411,70 @@ export class BillsListComponent implements OnInit {
     }
   }
 
+  closePicker(): void {
+    this.pickerOpen.set(false);
+    this.transferPanelOpen.set(false);
+    this.pickedInvIds.set([]);
+  }
+
+  allPickedSelected(): boolean {
+    const rows = this.filteredAvailableInvoices();
+    return rows.length > 0 && rows.every((inv) => this.pickedInvIds().includes(inv.id));
+  }
+
+  togglePickAll(ev: Event): void {
+    const checked = (ev.target as HTMLInputElement).checked;
+    const visibleIds = this.filteredAvailableInvoices().map((inv) => inv.id);
+    if (checked) {
+      this.pickedInvIds.update((list) => [...new Set([...list, ...visibleIds])]);
+    } else {
+      this.pickedInvIds.update((list) => list.filter((x) => !visibleIds.includes(x)));
+    }
+  }
+
   togglePickInvoice(inv: any, ev: Event): void {
     const checked = (ev.target as HTMLInputElement).checked;
     if (!checked) {
       this.pickedInvIds.update((list) => list.filter((x) => x !== inv.id));
-      return;
-    }
-    const existingIds = this.pickedInvIds();
-    if (existingIds.length > 0) {
-      const first = this.availableInvoices().find((i) => i.id === existingIds[0]);
-      if (first && first.customer_id !== inv.customer_id) {
-        (ev.target as HTMLInputElement).checked = false;
-        this.toast.error('ใบแจ้งหนี้ที่รวมออกใบเสร็จเดียวกันต้องเป็นของลูกค้ารายเดียวกัน');
-        return;
+      if (this.pickedInvIds().length === 0) {
+        this.transferPanelOpen.set(false);
       }
+      return;
     }
     this.pickedInvIds.update((list) => [...new Set([...list, inv.id])]);
   }
 
   goCreateFromPicked(): void {
     const ids = this.pickedInvIds();
-    if (ids.length === 0) return;
+    if (ids.length !== 1) return;
     void this.router.navigate(['/bills/new'], {
       queryParams: { invoiceIds: ids.join(',') },
     });
+  }
+
+  openTransferDateBox(): void {
+    if (this.pickedInvIds().length === 0) return;
+    this.transferIssueDate = this.todayLocalIso();
+    this.transferPanelOpen.set(true);
+  }
+
+  async confirmTransfer(): Promise<void> {
+    const ids = this.pickedInvIds();
+    if (ids.length === 0 || !this.transferIssueDate) return;
+    this.transferring.set(true);
+    try {
+      const res = await this.api.transferBillsFromInvoices({
+        invoiceIds: ids,
+        issueDate: this.transferIssueDate,
+      });
+      this.toast.success(`Transfer ใบแจ้งหนี้เป็นใบเสร็จเรียบร้อยแล้ว ${res.count} ใบ`);
+      this.closePicker();
+      await this.load();
+    } catch (err: any) {
+      this.toast.error(err?.error?.message || 'ไม่สามารถ Transfer ใบแจ้งหนี้ได้');
+    } finally {
+      this.transferring.set(false);
+    }
   }
 
   onSearchInput(val: string): void {
@@ -382,6 +489,12 @@ export class BillsListComponent implements OnInit {
   applyFilters(): void {
     this.page.set(1);
     void this.load();
+  }
+
+  onDateRangeChange(range: { from: string; to: string }): void {
+    this.dateFrom.set(range.from);
+    this.dateTo.set(range.to);
+    this.applyFilters();
   }
 
   clearFilters(): void {
@@ -481,13 +594,15 @@ export class BillsListComponent implements OnInit {
     return actions;
   }
 
-  async openPdf(row: any): Promise<void> {
-    try {
-      const blob = await this.api.getBillPdfBlob(row.id, 'all', false);
-      this.api.openBlobInTab(blob);
-    } catch {
-      this.toast.error('ไม่สามารถสร้าง PDF ได้');
-    }
+  openPdf(row: any): void {
+    const docNo = String(row.number || row.draft_ref || 'bill');
+    void this.pdfPreview.open({
+      title: `ใบเสร็จรับเงิน / ใบกำกับภาษี ${docNo}`,
+      filename: `${docNo}.pdf`,
+      showCopyToggle: true,
+      allCopyLabel: 'ต้นฉบับ + สำเนา (2 ชุด)',
+      loadPdf: (copy) => this.api.getBillPdfBlob(row.id, copy, false),
+    });
   }
 
   async issueRow(row: any): Promise<void> {
