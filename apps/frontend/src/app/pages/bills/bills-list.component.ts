@@ -591,6 +591,9 @@ export class BillsListComponent implements OnInit {
         actions.push({ label: 'ยกเลิกเอกสาร', destructive: true, run: () => void this.cancelRow(row) });
       }
     }
+    if (this.auth.isAdmin()) {
+      actions.push({ label: 'ลบเอกสาร (ถาวร)', destructive: true, run: () => void this.deleteRow(row) });
+    }
     return actions;
   }
 
@@ -637,6 +640,26 @@ export class BillsListComponent implements OnInit {
     );
     if (ok) {
       this.toast.success('ยกเลิกใบเสร็จแล้ว');
+      await this.load();
+    }
+  }
+
+  async deleteRow(row: any): Promise<void> {
+    const docLabel = row.number || row.draft_ref;
+    const ok = await this.confirm.run(
+      {
+        title: 'ยืนยันการลบใบเสร็จถาวร?',
+        message: `ต้องการลบเอกสาร ${docLabel} ออกจากระบบถาวรใช่หรือไม่? ยอดชำระของใบแจ้งหนี้ที่อ้างอิงจะถูกคำนวณกลับ และเลขที่เอกสารนี้จะนำกลับมาใช้ซ้ำได้`,
+        confirmLabel: 'ลบถาวร',
+        tone: 'danger',
+      },
+      async () => {
+        await this.api.deleteBill(row.id);
+      },
+    );
+    if (ok) {
+      this.selectedIds.update((list) => list.filter((x) => x !== row.id));
+      this.toast.success(`ลบใบเสร็จ ${docLabel} เรียบร้อยแล้ว`);
       await this.load();
     }
   }

@@ -405,6 +405,9 @@ export class InvoicesListComponent implements OnInit {
         actions.push({ label: 'ยกเลิกเอกสาร', destructive: true, run: () => void this.cancelRow(row) });
       }
     }
+    if (this.auth.isAdmin()) {
+      actions.push({ label: 'ลบเอกสาร (ถาวร)', destructive: true, run: () => void this.deleteRow(row) });
+    }
     return actions;
   }
 
@@ -468,6 +471,26 @@ export class InvoicesListComponent implements OnInit {
     );
     if (ok) {
       this.toast.success('ยกเลิกใบแจ้งหนี้แล้ว');
+      await this.load();
+    }
+  }
+
+  async deleteRow(row: any): Promise<void> {
+    const docLabel = row.number || row.draft_ref;
+    const ok = await this.confirm.run(
+      {
+        title: 'ยืนยันการลบใบแจ้งหนี้ถาวร?',
+        message: `ต้องการลบเอกสาร ${docLabel} ออกจากระบบถาวรใช่หรือไม่? เลขที่เอกสารนี้จะสามารถนำกลับมาใช้ซ้ำได้`,
+        confirmLabel: 'ลบถาวร',
+        tone: 'danger',
+      },
+      async () => {
+        await this.api.deleteInvoice(row.id);
+      },
+    );
+    if (ok) {
+      this.selectedIds.update((list) => list.filter((x) => x !== row.id));
+      this.toast.success(`ลบใบแจ้งหนี้ ${docLabel} เรียบร้อยแล้ว`);
       await this.load();
     }
   }
