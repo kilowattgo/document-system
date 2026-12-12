@@ -177,6 +177,7 @@ export class PdfRendererService {
           '--headless',
           '--disable-gpu',
           '--no-sandbox',
+          '--disable-dev-shm-usage',
           '--no-pdf-header-footer',
           `--print-to-pdf=${pdfFile}`,
           htmlFile,
