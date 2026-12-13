@@ -18,6 +18,26 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/dashboard/dashboard.component').then((m) => m.DashboardComponent),
       },
       {
+        path: 'transactions',
+        loadComponent: () =>
+          import('./pages/transactions/transactions-list.component').then((m) => m.TransactionsListComponent),
+      },
+      {
+        path: 'transactions/new',
+        loadComponent: () =>
+          import('./pages/transactions/transaction-form.component').then((m) => m.TransactionFormComponent),
+      },
+      {
+        path: 'transactions/:id',
+        loadComponent: () =>
+          import('./pages/transactions/transaction-form.component').then((m) => m.TransactionFormComponent),
+      },
+      {
+        path: 'reports/monthly',
+        loadComponent: () =>
+          import('./pages/reports/monthly-report.component').then((m) => m.MonthlyReportComponent),
+      },
+      {
         path: 'invoices',
         loadComponent: () => import('./pages/invoices/invoices-list.component').then((m) => m.InvoicesListComponent),
       },
@@ -46,12 +66,20 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/customers/customers.component').then((m) => m.CustomersComponent),
       },
       {
+        path: 'suppliers',
+        loadComponent: () => import('./pages/suppliers/suppliers.component').then((m) => m.SuppliersComponent),
+      },
+      {
         path: 'products',
         loadComponent: () => import('./pages/products/products.component').then((m) => m.ProductsComponent),
       },
       {
         path: 'settings',
         loadComponent: () => import('./pages/settings/settings.component').then((m) => m.SettingsComponent),
+      },
+      {
+        path: 'help',
+        loadComponent: () => import('./pages/help/help.component').then((m) => m.HelpComponent),
       },
     ],
   },

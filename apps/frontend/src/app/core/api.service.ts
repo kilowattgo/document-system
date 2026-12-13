@@ -16,8 +16,10 @@ export class ApiService {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
 
-  getDashboardSummary() {
-    return firstValueFrom(this.http.get<any>('/api/dashboard/summary'));
+  getDashboardSummary(month?: string) {
+    let params = new HttpParams();
+    if (month) params = params.set('month', month);
+    return firstValueFrom(this.http.get<any>('/api/dashboard/summary', { params }));
   }
 
   // Customers
@@ -203,6 +205,81 @@ export class ApiService {
       if (v) params = params.set(k, v);
     }
     return firstValueFrom(this.http.get('/api/bills/export/excel', { params, responseType: 'blob' }));
+  }
+
+  // Suppliers
+  listSuppliers(q?: string, active?: string) {
+    let params = new HttpParams();
+    if (q) params = params.set('q', q);
+    if (active) params = params.set('active', active);
+    return firstValueFrom(this.http.get<any[]>('/api/suppliers', { params }));
+  }
+
+  createSupplier(payload: any) {
+    return firstValueFrom(this.http.post<any>('/api/suppliers', payload));
+  }
+
+  updateSupplier(id: number, payload: any) {
+    return firstValueFrom(this.http.patch<any>(`/api/suppliers/${id}`, payload));
+  }
+
+  deleteSupplier(id: number) {
+    return firstValueFrom(this.http.delete<{ deleted: boolean; id: number; name: string }>(`/api/suppliers/${id}`));
+  }
+
+  // Sales Transactions (ซื้อ-ขาย)
+  listTransactions(query: Record<string, string | number | undefined>) {
+    let params = new HttpParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params = params.set(k, String(v));
+    }
+    return firstValueFrom(this.http.get<PaginatedResponse<any>>('/api/transactions', { params }));
+  }
+
+  getTransaction(id: number) {
+    return firstValueFrom(this.http.get<any>(`/api/transactions/${id}`));
+  }
+
+  createTransaction(payload: any) {
+    return firstValueFrom(this.http.post<any>('/api/transactions', payload));
+  }
+
+  updateTransaction(id: number, payload: any) {
+    return firstValueFrom(this.http.patch<any>(`/api/transactions/${id}`, payload));
+  }
+
+  deleteTransaction(id: number) {
+    return firstValueFrom(this.http.delete<{ deleted: boolean; id: number; ref_code: string }>(`/api/transactions/${id}`));
+  }
+
+  generateInvoiceFromTransaction(id: number, issueDate?: string) {
+    return firstValueFrom(this.http.post<any>(`/api/transactions/${id}/generate-invoice`, { issueDate }));
+  }
+
+  // Monthly Profit & VAT Reports
+  getMonthlyReport(query: Record<string, string | number | undefined>) {
+    let params = new HttpParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params = params.set(k, String(v));
+    }
+    return firstValueFrom(this.http.get<any>('/api/reports/monthly', { params }));
+  }
+
+  exportMonthlyReportExcel(query: Record<string, string | number | undefined>) {
+    let params = new HttpParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params = params.set(k, String(v));
+    }
+    return firstValueFrom(this.http.get('/api/reports/monthly/export/excel', { params, responseType: 'blob' }));
+  }
+
+  exportMonthlyReportPdfBlob(query: Record<string, string | number | undefined>, download = false) {
+    let params = new HttpParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '') params = params.set(k, String(v));
+    }
+    params = params.set('download', download ? '1' : '0');
+    return firstValueFrom(this.http.get('/api/reports/monthly/export/pdf', { params, responseType: 'blob' }));
   }
 
   // Settings, Users, Audit

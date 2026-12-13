@@ -15,8 +15,14 @@ import { InvoicesController } from './invoices/invoices.controller';
 import { InvoicesService } from './invoices/invoices.service';
 import { ProductsController } from './products/products.controller';
 import { ProductsService } from './products/products.service';
+import { ReportsController } from './reports/reports.controller';
+import { ReportsService } from './reports/reports.service';
 import { SettingsController } from './settings/settings.controller';
 import { SettingsService } from './settings/settings.service';
+import { SuppliersController } from './suppliers/suppliers.controller';
+import { SuppliersService } from './suppliers/suppliers.service';
+import { TransactionsController } from './transactions/transactions.controller';
+import { TransactionsService } from './transactions/transactions.service';
 
 @Module({
   controllers: [
@@ -24,9 +30,12 @@ import { SettingsService } from './settings/settings.service';
     AuditController,
     SettingsController,
     CustomersController,
+    SuppliersController,
     ProductsController,
+    TransactionsController,
     InvoicesController,
     BillsController,
+    ReportsController,
     DashboardController,
   ],
   providers: [
@@ -35,10 +44,13 @@ import { SettingsService } from './settings/settings.service';
     AuthService,
     SettingsService,
     CustomersService,
+    SuppliersService,
     ProductsService,
     PdfRendererService,
     InvoicesService,
+    TransactionsService,
     BillsService,
+    ReportsService,
     {
       provide: APP_GUARD,
       useClass: AuthGuard,

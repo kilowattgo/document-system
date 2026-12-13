@@ -71,6 +71,7 @@ export interface BillRenderData {
   cheque_number?: string;
   cheque_date?: string;
   cheque_amount: number;
+  notes?: string;
   company: CompanySnapshot;
   customer: CustomerSnapshot;
   items: Array<{
@@ -293,7 +294,7 @@ export class PdfRendererService {
     data: InvoiceRenderData,
     variant: { titleTh: string; titleEn: string; copyFor: string; itemHeader: string; accent: string },
   ): string {
-    const rowsPerPage = 22;
+    const rowsPerPage = 20;
     const chunks: InvoiceRenderData['items'][] = [];
     const items = data.items.length > 0 ? data.items : [];
     for (let i = 0; i < Math.max(1, items.length); i += rowsPerPage) {
@@ -455,7 +456,7 @@ export class PdfRendererService {
     data: BillRenderData,
     variant: { badge: string; copyFor: string; accent: string },
   ): string {
-    const rowsPerPage = 20;
+    const rowsPerPage = 17;
     const chunks: BillRenderData['items'][] = [];
     const items = data.items.length > 0 ? data.items : [];
     for (let i = 0; i < Math.max(1, items.length); i += rowsPerPage) {
@@ -489,6 +490,11 @@ export class PdfRendererService {
         const isCash = data.payment_method === 'cash';
         const isTransfer = data.payment_method === 'transfer';
         const isCheque = data.payment_method === 'cheque';
+        const billNoteLines = (data.notes || '')
+          .split(/\r?\n/)
+          .filter((l) => l.trim().length > 0)
+          .map((l) => `<div class="note-line">${esc(l)}</div>`)
+          .join('');
 
         return `
         <section class="a4-sheet" style="--doc-accent: ${variant.accent}">
@@ -611,6 +617,15 @@ export class PdfRendererService {
             </div>
           </div>
 
+          ${
+            billNoteLines
+              ? `<div class="bill-notes-box">
+                   <div class="notes-title">หมายเหตุ / เงื่อนไข :</div>
+                   <div class="notes-body">${billNoteLines}</div>
+                 </div>`
+              : ''
+          }
+
           <footer class="sig-grid bill-sig">
             <div class="sig-box bill-sig-box">
               <div class="sig-line"></div>
@@ -652,6 +667,8 @@ export class PdfRendererService {
     font-family: "Leelawadee UI", "Noto Sans Thai", "Sarabun", "Tahoma", sans-serif;
     font-size: 11px;
     line-height: 1.3;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .a4-sheet {
     width: 196mm;
@@ -769,8 +786,15 @@ export class PdfRendererService {
     flex-direction: column;
     justify-content: space-between;
   }
-  .notes-box { padding: 4px 8px; font-size: 9px; }
-  .notes-title { margin-bottom: 2px; }
+  .notes-box { padding: 4px 8px; font-size: 9px; min-height: 40px; flex-shrink: 0; }
+  .bill-notes-box {
+    border: 1.5px solid #111827;
+    padding: 4px 8px;
+    margin-top: 4px;
+    font-size: 9px;
+    flex-shrink: 0;
+  }
+  .notes-title { margin-bottom: 2px; font-weight: 600; }
   .note-line { font-style: italic; line-height: 1.35; }
   .bahttext-box {
     border-top: 2px solid #111827;

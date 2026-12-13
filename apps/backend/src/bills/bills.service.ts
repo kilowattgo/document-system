@@ -361,7 +361,7 @@ export class BillsService {
           method === 'cheque' ? (dto.chequeDate ?? '').trim() : '',
           chequeAmount,
           (dto.paymentReference ?? '').trim(),
-          (dto.notes ?? '').trim(),
+          (dto.notes ?? '').trim() || String(company.default_notes ?? ''),
           userId,
         ],
         client,
@@ -848,6 +848,7 @@ export class BillsService {
       cheque_number: String(bill.cheque_number || ''),
       cheque_date: String(bill.cheque_date || ''),
       cheque_amount: Number(bill.cheque_amount || 0),
+      notes: String(bill.notes || '').trim() || String(company.default_notes || ''),
       company: companySnap,
       customer: customerSnap,
       items: (bill.items || []).map((it: Record<string, any>) => ({
@@ -865,11 +866,6 @@ export class BillsService {
   }
 
   async generatePdfBuffer(id: number, copyMode: 'all' | 'original' = 'all'): Promise<Buffer> {
-    const bill = await this.getById(id);
-    if (copyMode === 'all' && bill.status === 'issued' && bill.pdf_path) {
-      const cached = this.pdfRenderer.readStoredPdf(String(bill.pdf_path));
-      if (cached) return cached;
-    }
     const html = await this.getPrintableHtml(id, copyMode);
     return this.pdfRenderer.renderHtmlToPdfBuffer(html);
   }

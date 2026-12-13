@@ -168,6 +168,98 @@ export function calculateBillTotals(params: {
   };
 }
 
+export type ExpenseVatMode = 'none' | 'exclusive' | 'inclusive';
+
+export interface ExpenseLineInput {
+  amount: number;
+  vatMode?: ExpenseVatMode;
+  vatRate?: number;
+  vatEligible?: boolean;
+}
+
+export interface CalculatedExpenseLine {
+  vatMode: ExpenseVatMode;
+  vatRate: number;
+  netAmount: number;
+  vatAmount: number;
+  grossAmount: number;
+  vatEligible: boolean;
+}
+
+export function calculateExpenseLine(input: ExpenseLineInput): CalculatedExpenseLine {
+  const vatMode: ExpenseVatMode =
+    input.vatMode === 'exclusive' || input.vatMode === 'inclusive' ? input.vatMode : 'none';
+  const rawVatRate = Number(input.vatRate ?? 7);
+  const vatRate = vatMode === 'none' ? 0 : round2(Math.max(0, rawVatRate));
+  const rawAmount = round2(Math.max(0, Number(input.amount) || 0));
+  const vatEligible = vatMode === 'none' ? false : input.vatEligible !== false;
+
+  let netAmount = rawAmount;
+  let vatAmount = 0;
+  let grossAmount = rawAmount;
+
+  if (vatMode === 'exclusive') {
+    netAmount = rawAmount;
+    vatAmount = vatRate > 0 ? round2((netAmount * vatRate) / 100) : 0;
+    grossAmount = fromSatang(toSatang(netAmount) + toSatang(vatAmount));
+  } else if (vatMode === 'inclusive') {
+    grossAmount = rawAmount;
+    vatAmount = vatRate > 0 ? round2((grossAmount * vatRate) / (100 + vatRate)) : 0;
+    netAmount = fromSatang(toSatang(grossAmount) - toSatang(vatAmount));
+  }
+
+  return {
+    vatMode,
+    vatRate,
+    netAmount,
+    vatAmount,
+    grossAmount,
+    vatEligible,
+  };
+}
+
+export function calculateTransactionTotals(input: {
+  items: InvoiceLineInput[];
+  expenses: ExpenseLineInput[];
+  invoiceDiscount?: number;
+  vatMode?: VatMode;
+  vatRate?: number;
+  whtRate?: number;
+}) {
+  const sales = calculateInvoiceTotals({
+    items: input.items,
+    invoiceDiscount: input.invoiceDiscount,
+    vatMode: input.vatMode,
+    vatRate: input.vatRate,
+    whtRate: input.whtRate,
+  });
+
+  const expenseLines = (input.expenses ?? []).map((exp) => calculateExpenseLine(exp));
+  const totalExpenseNet = fromSatang(expenseLines.reduce((s, e) => s + toSatang(e.netAmount), 0));
+  const totalInputVat = fromSatang(expenseLines.reduce((s, e) => s + toSatang(e.vatAmount), 0));
+  const eligibleInputVat = fromSatang(
+    expenseLines.reduce((s, e) => s + (e.vatEligible ? toSatang(e.vatAmount) : 0), 0),
+  );
+  const totalExpenseGross = fromSatang(expenseLines.reduce((s, e) => s + toSatang(e.grossAmount), 0));
+
+  // Total Expense uses actual gross paid (including Input VAT) per user requirement
+  const grossProfit = fromSatang(toSatang(sales.taxableBase) - toSatang(totalExpenseGross));
+  const profitMargin = sales.taxableBase > 0 ? round2((grossProfit / sales.taxableBase) * 100) : null;
+  const netVat = fromSatang(toSatang(sales.vatAmount) - toSatang(eligibleInputVat));
+
+  return {
+    sales,
+    expenseLines,
+    totalExpenseNet,
+    totalInputVat,
+    eligibleInputVat,
+    totalExpenseGross,
+    grossProfit,
+    profitMargin,
+    netVat,
+  };
+}
+
 const THAI_NUMS = ['ศูนย์', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
 const THAI_PLACES = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน', 'ล้าน'];
 
