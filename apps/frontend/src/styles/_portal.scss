@@ -845,6 +845,30 @@
     }
   }
 
+  .topbar-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    color: var(--mh-muted);
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease;
+
+    &:hover {
+      background: var(--mh-surface-muted);
+      color: var(--mh-ink);
+    }
+
+    &.active {
+      background: var(--mh-primary-soft);
+      color: var(--mh-primary);
+    }
+  }
+
   .user-menu-wrap {
     position: relative;
   }

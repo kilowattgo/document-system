@@ -40,7 +40,7 @@ export class ToastService {
       @for (t of toast.items(); track t.id) {
         <div class="toast-card" [class]="'toast-card tone-' + t.tone" role="status">
           <span class="toast-msg">{{ t.message }}</span>
-          <button type="button" class="icon-button" aria-label="ปิดการแจ้งเตือน" (click)="toast.dismiss(t.id)">
+          <button type="button" class="toast-close" aria-label="ปิดการแจ้งเตือน" (click)="toast.dismiss(t.id)">
             <app-icon name="x" [size]="15" />
           </button>
         </div>
@@ -51,9 +51,9 @@ export class ToastService {
     `
       .toast-stack {
         position: fixed;
+        top: 72px;
         right: 20px;
-        bottom: 20px;
-        z-index: 90;
+        z-index: 250;
         display: flex;
         flex-direction: column;
         gap: 8px;
@@ -64,27 +64,47 @@ export class ToastService {
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 10px 12px;
-        border-radius: 8px;
-        background: var(--mh-surface);
-        border: 1px solid var(--mh-border-strong);
-        box-shadow: var(--mh-shadow-md);
-        font-size: 12px;
-        font-weight: 500;
+        padding: 11px 14px;
+        border-radius: 10px;
+        border: 1px solid #a5b4fc;
+        background: #e0e7ff;
+        color: #312e81;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.16);
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+      .toast-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        opacity: 0.75;
+        flex-shrink: 0;
+      }
+      .toast-close:hover {
+        opacity: 1;
+        background: rgba(0, 0, 0, 0.08);
       }
       .tone-success {
-        border-color: var(--mh-success-border);
-        background: var(--mh-success-soft);
-        color: var(--mh-success);
+        border-color: #6ee7b7;
+        background: #d1fae5;
+        color: #065f46;
       }
       .tone-error {
-        border-color: var(--mh-danger-border);
-        background: var(--mh-danger-soft);
-        color: var(--mh-danger);
+        border-color: #fca5a5;
+        background: #fee2e2;
+        color: #991b1b;
       }
       .tone-info {
-        border-color: var(--mh-border-strong);
-        color: var(--mh-ink);
+        border-color: #a5b4fc;
+        background: #e0e7ff;
+        color: #312e81;
       }
     `,
   ],

@@ -1,11 +1,20 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { Pool } from 'pg';
-import { calculateBillTotals, calculateInvoiceTotals, toThaiBahtText } from '../src/common/billing-math';
+import {
+  calculateBillTotals,
+  calculateExpenseLine,
+  calculateInvoiceTotals,
+  calculateTransactionTotals,
+  toThaiBahtText,
+} from '../src/common/billing-math';
 import { DatabaseService } from '../src/database/database.service';
 import { PdfRendererService } from '../src/documents/pdf-renderer.service';
 import { InvoicesService } from '../src/invoices/invoices.service';
 import { BillsService } from '../src/bills/bills.service';
+import { SuppliersService } from '../src/suppliers/suppliers.service';
+import { TransactionsService } from '../src/transactions/transactions.service';
+import { ReportsService } from '../src/reports/reports.service';
 
 const BASE_PG =
   process.env.TEST_POSTGRES_ADMIN_URL || 'postgresql://billing_user:billing_pass@localhost:5438/taweesak_billing';
@@ -63,12 +72,35 @@ describe('Billing Math & Thai BAHTTEXT', () => {
     assert.equal(bill.vatAmount, 170.52);
     assert.equal(bill.grandTotal, 2606.52);
   });
+
+  it('calculates expense VAT modes and gross profit using gross paid cost', () => {
+    // Spec example: buy 1,441 no VAT, sell 3,900 ex VAT 7% => VAT 273, Invoice 4,173, Profit 2,459
+    const ex1 = calculateTransactionTotals({
+      items: [{ qty: 1, unitPrice: 3900 }],
+      expenses: [{ amount: 1441, vatMode: 'none' }],
+      vatMode: 'exclusive',
+      vatRate: 7,
+    });
+    assert.equal(ex1.sales.vatAmount, 273);
+    assert.equal(ex1.sales.grandTotal, 4173);
+    assert.equal(ex1.totalExpenseGross, 1441);
+    assert.equal(ex1.grossProfit, 2459);
+
+    // Inclusive VAT expense: 1070 gross = 1000 net + 70 VAT, gross cost still 1070
+    const incExp = calculateExpenseLine({ amount: 1070, vatMode: 'inclusive', vatRate: 7 });
+    assert.equal(incExp.netAmount, 1000);
+    assert.equal(incExp.vatAmount, 70);
+    assert.equal(incExp.grossAmount, 1070);
+  });
 });
 
 describe('Invoice & Bill Lifecycle (Docker PostgreSQL)', () => {
   let dbService: DatabaseService;
   let invoicesService: InvoicesService;
   let billsService: BillsService;
+  let suppliersService: SuppliersService;
+  let transactionsService: TransactionsService;
+  let reportsService: ReportsService;
 
   before(async () => {
     const adminPool = new Pool({ connectionString: BASE_PG });
@@ -88,16 +120,19 @@ describe('Invoice & Bill Lifecycle (Docker PostgreSQL)', () => {
       renderHtmlToPdfBuffer: async () => Buffer.from('%PDF-1.4 mock'),
       saveImmutablePdf: (name: string) => name,
       readStoredPdf: () => null,
-      deleteStoredPdf: () => {},
+      deleteStoredPdf: () => { },
     } as unknown as PdfRendererService;
 
     invoicesService = new InvoicesService(dbService, pdfMock);
     billsService = new BillsService(dbService, pdfMock);
+    suppliersService = new SuppliersService(dbService);
+    transactionsService = new TransactionsService(dbService, invoicesService);
+    reportsService = new ReportsService(dbService, pdfMock);
   });
 
   beforeEach(async () => {
     await dbService.query(
-      'TRUNCATE bill_items, bills, invoice_items, invoices, document_sequences, idempotency_keys, audit_logs RESTART IDENTITY CASCADE',
+      'TRUNCATE bill_items, bills, invoice_items, invoices, purchase_expenses, sales_transaction_items, sales_transactions, suppliers, document_sequences, idempotency_keys, audit_logs RESTART IDENTITY CASCADE',
     );
   });
 
@@ -252,5 +287,67 @@ describe('Invoice & Bill Lifecycle (Docker PostgreSQL)', () => {
     );
     const billReusedIssued = await billsService.issue(billReusedDraft.id, 1);
     assert.equal(billReusedIssued.number, 'IV2026120099');
+  });
+
+  it('tracks sales transaction costs, generates invoice, and summarizes monthly profit & VAT', async () => {
+    const sup = (await suppliersService.create({ name: 'ร้านวัสดุก่อสร้าง A' })) as { id: number };
+    const tx = await transactionsService.create(
+      {
+        customerId: 1,
+        transactionDate: '2026-10-15',
+        poNumber: 'PO-2610-9901',
+        deliveryStatus: 'delivered',
+        vatMode: 'exclusive',
+        vatRate: 7,
+        items: [{ description: 'อุปกรณ์ไฟฟ้าชุดใหญ่', qty: 1, unit: 'ชุด', unitPrice: 3900 }],
+        expenses: [
+          {
+            supplierId: sup.id,
+            description: 'ซื้ออุปกรณ์ไฟฟ้า',
+            payerName: 'O',
+            fundSource: 'personal',
+            vatMode: 'exclusive',
+            vatRate: 7,
+            amount: 1000,
+            vatEligible: true,
+          },
+          {
+            description: 'ค่าขนส่ง',
+            payerName: 'กองกลาง',
+            fundSource: 'central',
+            vatMode: 'none',
+            amount: 371,
+          },
+        ],
+      },
+      1,
+    );
+
+    // Cost: (1000 + 70 VAT = 1070) + 371 = 1441 gross; Sales: 3900 + 273 VAT = 4173; Profit = 2459
+    assert.equal(tx.total_expense_gross, 1441);
+    assert.equal(tx.total_input_vat, 70);
+    assert.equal(tx.gross_profit, 2459);
+
+    const invDraft = await transactionsService.generateInvoice(tx.id, 1);
+    const invIssued = await invoicesService.issue(invDraft.id, 1);
+
+    const reportBeforePay = await reportsService.getMonthlyReport({ month: '2026-10' });
+    assert.equal(reportBeforePay.summary.salesBeforeVat, 3900);
+    assert.equal(reportBeforePay.summary.totalExpenseGross, 1441);
+    assert.equal(reportBeforePay.summary.grossProfit, 2459);
+    assert.equal(reportBeforePay.summary.outputVat, 273);
+    assert.equal(reportBeforePay.summary.eligibleInputVat, 70);
+    assert.equal(reportBeforePay.summary.netVat, 203);
+    assert.equal(reportBeforePay.summary.totalOutstanding, 4173);
+
+    const billDraft = await billsService.createDraftFromInvoices(
+      { invoiceIds: [invIssued.id], issueDate: '2026-10-20', paymentDate: '2026-10-20', paymentMethod: 'transfer' },
+      1,
+    );
+    await billsService.issue(billDraft.id, 1);
+
+    const reportAfterPay = await reportsService.getMonthlyReport({ month: '2026-10' });
+    assert.equal(reportAfterPay.summary.receivedInMonth, 4173);
+    assert.equal(reportAfterPay.summary.totalOutstanding, 0);
   });
 });

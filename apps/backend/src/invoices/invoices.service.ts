@@ -89,7 +89,7 @@ export class InvoicesService {
   }
 
   /** Ensure custom-typed invoice line items are registered in products so they can be reused later. */
-  private async ensureProductForItem(
+  async ensureProductForItem(
     item: InvoiceItemDto,
     unitPrice: number,
     runner: SqlRunner,
@@ -296,7 +296,7 @@ export class InvoicesService {
       whtRate: dto.whtRate ?? 0,
     });
 
-    const notes = dto.notes !== undefined ? dto.notes : String(company.default_notes ?? '');
+    const notes = (dto.notes ?? '').trim() || String(company.default_notes ?? '');
     const customNumber = (dto.number ?? '').trim() || null;
     const draftRef = `DRAFT-IV-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
 
@@ -835,7 +835,7 @@ export class InvoicesService {
       wht_amount: Number(inv.wht_amount || 0),
       net_total: Number(inv.net_total || 0),
       amount_in_words_th: String(inv.amount_in_words_th || ''),
-      notes: String(inv.notes || ''),
+      notes: String(inv.notes || '').trim() || String(company.default_notes || ''),
       company: companySnap,
       customer: customerSnap,
       items: (inv.items || []).map((it: Record<string, any>) => ({
@@ -855,11 +855,6 @@ export class InvoicesService {
   }
 
   async generatePdfBuffer(id: number, copyMode: 'all' | 'original' = 'all'): Promise<Buffer> {
-    const inv = await this.getById(id);
-    if (copyMode === 'all' && inv.status === 'issued' && inv.pdf_path) {
-      const cached = this.pdfRenderer.readStoredPdf(String(inv.pdf_path));
-      if (cached) return cached;
-    }
     const html = await this.getPrintableHtml(id, copyMode);
     return this.pdfRenderer.renderHtmlToPdfBuffer(html);
   }

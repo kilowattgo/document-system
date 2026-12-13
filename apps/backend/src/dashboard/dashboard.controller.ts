@@ -1,13 +1,19 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
+import { ReportsService } from '../reports/reports.service';
 
 @Controller('api/dashboard')
 export class DashboardController {
-  constructor(private readonly dbService: DatabaseService) {}
+  constructor(
+    private readonly dbService: DatabaseService,
+    private readonly reportsService: ReportsService,
+  ) { }
 
   @Get('summary')
-  async getSummary() {
+  async getSummary(@Query('month') month?: string) {
     const today = new Date().toISOString().slice(0, 10);
+    const selectedMonth = this.reportsService.normalizeMonth(month);
+
     const invAgg = await this.dbService.queryOne(
       `SELECT
         COUNT(*) AS total_count,
@@ -52,14 +58,26 @@ export class DashboardController {
     const productCountRow = await this.dbService.queryOne<{ cnt: number }>(
       'SELECT COUNT(*) AS cnt FROM products WHERE active = TRUE',
     );
+    const supplierCountRow = await this.dbService.queryOne<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM suppliers WHERE active = TRUE',
+    );
+
+    const [monthlyReport, monthlyTrend] = await Promise.all([
+      this.reportsService.getMonthlyReport({ month: selectedMonth }),
+      this.reportsService.getMonthlyTrend(selectedMonth, 6),
+    ]);
 
     return {
+      selectedMonth,
       invoices: invAgg,
       bills: billAgg,
       master: {
         customerCount: customerCountRow?.cnt ?? 0,
         productCount: productCountRow?.cnt ?? 0,
+        supplierCount: supplierCountRow?.cnt ?? 0,
       },
+      profitSummary: monthlyReport.summary,
+      monthlyTrend,
       recentInvoices,
       recentBills,
     };

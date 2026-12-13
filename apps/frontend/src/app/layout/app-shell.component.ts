@@ -101,6 +101,16 @@ import { ToastOutletComponent } from '../shared/toast.service';
             </svg>
           </button>
 
+          <a
+            routerLink="/help"
+            routerLinkActive="active"
+            class="topbar-icon-btn"
+            aria-label="คู่มือการใช้งานระบบ"
+            title="คู่มือการใช้งานระบบ"
+          >
+            <app-icon name="info" [size]="18" />
+          </a>
+
           <div class="user-menu-wrap">
             <button
               type="button"
@@ -168,6 +178,28 @@ import { ToastOutletComponent } from '../shared/toast.service';
             <span class="nav-lbl">แดชบอร์ด</span>
           </a>
 
+          <div class="nav-group-label">ซื้อ-ขายและรายงาน</div>
+          <a
+            routerLink="/transactions"
+            routerLinkActive="active"
+            class="nav-item"
+            title="รายการซื้อ-ขาย"
+            (click)="closeDrawerOnMobile()"
+          >
+            <span class="nav-ico"><app-icon name="shopping-cart" [size]="17" /></span>
+            <span class="nav-lbl">รายการซื้อ-ขาย</span>
+          </a>
+          <a
+            routerLink="/reports/monthly"
+            routerLinkActive="active"
+            class="nav-item"
+            title="สรุปกำไรรายเดือน"
+            (click)="closeDrawerOnMobile()"
+          >
+            <span class="nav-ico"><app-icon name="bar-chart" [size]="17" /></span>
+            <span class="nav-lbl">สรุปกำไรรายเดือน</span>
+          </a>
+
           <div class="nav-group-label">เอกสารการขาย</div>
           <a
             routerLink="/invoices"
@@ -200,6 +232,16 @@ import { ToastOutletComponent } from '../shared/toast.service';
           >
             <span class="nav-ico"><app-icon name="users" [size]="17" /></span>
             <span class="nav-lbl">ลูกค้า</span>
+          </a>
+          <a
+            routerLink="/suppliers"
+            routerLinkActive="active"
+            class="nav-item"
+            title="ข้อมูลผู้ขาย (Suppliers)"
+            (click)="closeDrawerOnMobile()"
+          >
+            <span class="nav-ico"><app-icon name="building" [size]="17" /></span>
+            <span class="nav-lbl">ผู้ขาย (Suppliers)</span>
           </a>
           <a
             routerLink="/products"
@@ -259,12 +301,17 @@ export class AppShellComponent implements OnInit {
 
   private readonly quickNavItems = [
     { label: 'แดชบอร์ด (Overview)', path: '/home', icon: 'home', keywords: 'dashboard overview หน้าหลัก แดชบอร์ด' },
+    { label: 'รายการซื้อ-ขายและต้นทุน', path: '/transactions', icon: 'shopping-cart', keywords: 'transaction purchase cost ซื้อ ขาย ต้นทุน' },
+    { label: 'บันทึกรายการซื้อ-ขายใหม่', path: '/transactions/new', icon: 'plus', keywords: 'new transaction ซื้อขาย ใหม่' },
+    { label: 'สรุปกำไรและ VAT รายเดือน', path: '/reports/monthly', icon: 'bar-chart', keywords: 'monthly report profit vat รายงาน กำไร รายเดือน' },
     { label: 'ใบแจ้งหนี้ / วางบิล', path: '/invoices', icon: 'file-text', keywords: 'invoice billing ใบแจ้งหนี้ วางบิล' },
     { label: 'สร้างใบแจ้งหนี้ใหม่', path: '/invoices/new', icon: 'plus', keywords: 'new invoice สร้างใบแจ้งหนี้' },
     { label: 'ใบเสร็จ / ใบกำกับภาษี', path: '/bills', icon: 'receipt', keywords: 'bill receipt tax ใบเสร็จ ใบกำกับภาษี' },
     { label: 'ข้อมูลลูกค้า', path: '/customers', icon: 'users', keywords: 'customer ลูกค้า' },
+    { label: 'ข้อมูลผู้ขาย (Suppliers)', path: '/suppliers', icon: 'building', keywords: 'supplier ผู้ขาย ร้านค้า' },
     { label: 'สินค้าและบริการ', path: '/products', icon: 'package', keywords: 'product service สินค้า บริการ' },
     { label: 'ตั้งค่าและประวัติ', path: '/settings', icon: 'settings', keywords: 'settings audit log ตั้งค่า ประวัติ' },
+    { label: 'คู่มือการใช้งานระบบ', path: '/help', icon: 'info', keywords: 'help manual guide คู่มือ วิธีใช้' },
   ];
 
   readonly filteredQuickNav = computed(() => {

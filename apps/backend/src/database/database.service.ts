@@ -267,9 +267,94 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      ALTER TABLE document_sequences DROP CONSTRAINT IF EXISTS document_sequences_document_type_check;
+      ALTER TABLE document_sequences ADD CONSTRAINT document_sequences_document_type_check CHECK (document_type IN ('invoice', 'bill', 'transaction'));
+
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id SERIAL PRIMARY KEY,
+        code TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL,
+        tax_id TEXT NOT NULL DEFAULT '',
+        contact_name TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS sales_transactions (
+        id SERIAL PRIMARY KEY,
+        company_id INTEGER NOT NULL REFERENCES companies(id),
+        customer_id INTEGER NOT NULL REFERENCES customers(id),
+        ref_code TEXT NOT NULL,
+        transaction_date TEXT NOT NULL,
+        po_number TEXT NOT NULL DEFAULT '',
+        delivery_status TEXT NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'purchased', 'delivered', 'cancelled')),
+        delivery_date TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active', 'cancelled')),
+        vat_mode TEXT NOT NULL DEFAULT 'exclusive' CHECK (vat_mode IN ('exclusive', 'inclusive', 'zero', 'exempt')),
+        vat_rate NUMERIC(5,2) NOT NULL DEFAULT 7,
+        wht_rate NUMERIC(5,2) NOT NULL DEFAULT 0,
+        invoice_discount NUMERIC(14,2) NOT NULL DEFAULT 0,
+        sales_subtotal NUMERIC(14,2) NOT NULL DEFAULT 0,
+        sales_vat_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+        sales_grand_total NUMERIC(14,2) NOT NULL DEFAULT 0,
+        total_expense_net NUMERIC(14,2) NOT NULL DEFAULT 0,
+        total_input_vat NUMERIC(14,2) NOT NULL DEFAULT 0,
+        total_expense_gross NUMERIC(14,2) NOT NULL DEFAULT 0,
+        gross_profit NUMERIC(14,2) NOT NULL DEFAULT 0,
+        profit_margin NUMERIC(8,2),
+        notes TEXT NOT NULL DEFAULT '',
+        created_by INTEGER REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (company_id, ref_code)
+      );
+
+      CREATE TABLE IF NOT EXISTS sales_transaction_items (
+        id SERIAL PRIMARY KEY,
+        transaction_id INTEGER NOT NULL REFERENCES sales_transactions(id) ON DELETE CASCADE,
+        line_no INTEGER NOT NULL,
+        product_id INTEGER REFERENCES products(id),
+        description TEXT NOT NULL,
+        qty NUMERIC(14,4) NOT NULL DEFAULT 1,
+        unit TEXT NOT NULL DEFAULT 'ชิ้น',
+        unit_price NUMERIC(14,2) NOT NULL DEFAULT 0,
+        discount NUMERIC(14,2) NOT NULL DEFAULT 0,
+        amount NUMERIC(14,2) NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS purchase_expenses (
+        id SERIAL PRIMARY KEY,
+        transaction_id INTEGER NOT NULL REFERENCES sales_transactions(id) ON DELETE CASCADE,
+        line_no INTEGER NOT NULL,
+        supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+        supplier_name TEXT NOT NULL DEFAULT '',
+        expense_date TEXT NOT NULL DEFAULT '',
+        doc_no TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        payer_name TEXT NOT NULL DEFAULT '',
+        fund_source TEXT NOT NULL DEFAULT 'central' CHECK (fund_source IN ('personal', 'central')),
+        vat_mode TEXT NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('none', 'exclusive', 'inclusive')),
+        vat_rate NUMERIC(5,2) NOT NULL DEFAULT 7,
+        net_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+        vat_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+        gross_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+        vat_eligible BOOLEAN NOT NULL DEFAULT TRUE,
+        notes TEXT NOT NULL DEFAULT ''
+      );
+
+      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS transaction_id INTEGER REFERENCES sales_transactions(id) ON DELETE SET NULL;
+
       CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id);
       CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status, payment_status);
       CREATE INDEX IF NOT EXISTS idx_invoices_issue_date ON invoices(issue_date);
+      CREATE INDEX IF NOT EXISTS idx_invoices_transaction ON invoices(transaction_id);
+      CREATE INDEX IF NOT EXISTS idx_sales_tx_customer ON sales_transactions(customer_id);
+      CREATE INDEX IF NOT EXISTS idx_sales_tx_date ON sales_transactions(transaction_date);
+      CREATE INDEX IF NOT EXISTS idx_purchase_exp_tx ON purchase_expenses(transaction_id);
       CREATE INDEX IF NOT EXISTS idx_bills_customer ON bills(customer_id);
       CREATE INDEX IF NOT EXISTS idx_bills_status ON bills(status);
       CREATE INDEX IF NOT EXISTS idx_bill_items_invoice ON bill_items(invoice_id);
