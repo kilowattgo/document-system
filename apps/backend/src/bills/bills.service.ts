@@ -64,23 +64,65 @@ export class BillsService {
     return row;
   }
 
+  private async getMaxExistingSeq(
+    companyId: number,
+    prefix: string,
+    period: string,
+    runner: SqlRunner,
+  ): Promise<number> {
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const extractPattern = `^${escapedPrefix}${period}(\\d+)$`;
+    const matchPattern = `^${escapedPrefix}${period}\\d+$`;
+    const row = await this.dbService.queryOne<{ max_seq: number | null }>(
+      `SELECT MAX(CAST(SUBSTRING(number FROM $2) AS INTEGER)) AS max_seq
+       FROM bills
+       WHERE company_id = $1 AND number ~ $3`,
+      [companyId, extractPattern, matchPattern],
+      runner,
+    );
+    return Number(row?.max_seq || 0);
+  }
+
+  private async syncPeriodSeq(
+    companyId: number,
+    prefix: string,
+    period: string,
+    runner: SqlRunner,
+  ): Promise<number> {
+    const maxSeq = await this.getMaxExistingSeq(companyId, prefix, period, runner);
+    await runner.query(
+      `INSERT INTO document_sequences (company_id, document_type, period, last_number)
+       VALUES ($1, 'bill', $2, $3)
+       ON CONFLICT (company_id, document_type, period)
+       DO UPDATE SET last_number = EXCLUDED.last_number`,
+      [companyId, period, maxSeq],
+    );
+    return maxSeq;
+  }
+
   private async nextPeriodSeq(
     companyId: number,
     issueDate: string,
     runner: SqlRunner,
+    prefix = '',
   ): Promise<{ period: string; seq: number }> {
     const m = issueDate.match(/^(\d{4})-(\d{2})/);
     const period = m ? `${m[1]}${m[2]}` : new Date().toISOString().slice(0, 7).replace('-', '');
-    const row = await this.dbService.queryOne<{ last_number: number }>(
+    await runner.query(
       `INSERT INTO document_sequences (company_id, document_type, period, last_number)
-       VALUES ($1, 'bill', $2, 1)
+       VALUES ($1, 'bill', $2, 0)
        ON CONFLICT (company_id, document_type, period)
-       DO UPDATE SET last_number = document_sequences.last_number + 1
-       RETURNING last_number`,
+       DO UPDATE SET last_number = document_sequences.last_number`,
       [companyId, period],
-      runner,
     );
-    return { period, seq: Number(row!.last_number) };
+    const maxSeq = await this.getMaxExistingSeq(companyId, prefix, period, runner);
+    const nextSeq = maxSeq + 1;
+    await runner.query(
+      `UPDATE document_sequences SET last_number = $1
+       WHERE company_id = $2 AND document_type = 'bill' AND period = $3`,
+      [nextSeq, companyId, period],
+    );
+    return { period, seq: nextSeq };
   }
 
   async list(query: {
@@ -690,7 +732,12 @@ export class BillsService {
         }
         if (!docNumber) {
           while (true) {
-            const { period, seq } = await this.nextPeriodSeq(Number(company.id), String(existing.issue_date), client);
+            const { period, seq } = await this.nextPeriodSeq(
+              Number(company.id),
+              String(existing.issue_date),
+              client,
+              String(company.bill_prefix || ''),
+            );
             const candidate = `${company.bill_prefix}${period}${String(seq).padStart(4, '0')}`;
             const used = await this.dbService.queryOne<{ id: number }>(
               'SELECT id FROM bills WHERE company_id = $1 AND number = $2',
@@ -786,6 +833,16 @@ export class BillsService {
       await client.query('DELETE FROM idempotency_keys WHERE endpoint = $1', [`issue-bill-${id}`]);
       await client.query('DELETE FROM bills WHERE id = $1', [id]);
       await this.recomputeLinkedInvoicePayments(linkedInvoiceIds, client);
+
+      if (existing.number) {
+        const company = await this.getCompany(client);
+        const prefixStr = String(company.bill_prefix || '');
+        const escapedPrefix = prefixStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const seqMatch = String(existing.number).match(new RegExp(`^${escapedPrefix}(\\d{6})\\d+$`));
+        if (seqMatch) {
+          await this.syncPeriodSeq(Number(company.id), prefixStr, seqMatch[1], client);
+        }
+      }
 
       return {
         deleted: true,

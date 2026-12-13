@@ -68,24 +68,66 @@ export class InvoicesService {
     return row;
   }
 
+  private async getMaxExistingSeq(
+    companyId: number,
+    prefix: string,
+    period: string,
+    runner: SqlRunner,
+  ): Promise<number> {
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const extractPattern = `^${escapedPrefix}${period}(\\d+)$`;
+    const matchPattern = `^${escapedPrefix}${period}\\d+$`;
+    const row = await this.dbService.queryOne<{ max_seq: number | null }>(
+      `SELECT MAX(CAST(SUBSTRING(number FROM $2) AS INTEGER)) AS max_seq
+       FROM invoices
+       WHERE company_id = $1 AND number ~ $3`,
+      [companyId, extractPattern, matchPattern],
+      runner,
+    );
+    return Number(row?.max_seq || 0);
+  }
+
+  private async syncPeriodSeq(
+    companyId: number,
+    prefix: string,
+    period: string,
+    runner: SqlRunner,
+  ): Promise<number> {
+    const maxSeq = await this.getMaxExistingSeq(companyId, prefix, period, runner);
+    await runner.query(
+      `INSERT INTO document_sequences (company_id, document_type, period, last_number)
+       VALUES ($1, 'invoice', $2, $3)
+       ON CONFLICT (company_id, document_type, period)
+       DO UPDATE SET last_number = EXCLUDED.last_number`,
+      [companyId, period, maxSeq],
+    );
+    return maxSeq;
+  }
+
   private async nextPeriodSeq(
     companyId: number,
     docType: 'invoice' | 'bill',
     issueDate: string,
     runner: SqlRunner,
+    prefix = '',
   ): Promise<{ period: string; seq: number }> {
     const m = issueDate.match(/^(\d{4})-(\d{2})/);
     const period = m ? `${m[1]}${m[2]}` : new Date().toISOString().slice(0, 7).replace('-', '');
-    const row = await this.dbService.queryOne<{ last_number: number }>(
+    await runner.query(
       `INSERT INTO document_sequences (company_id, document_type, period, last_number)
-       VALUES ($1, $2, $3, 1)
+       VALUES ($1, $2, $3, 0)
        ON CONFLICT (company_id, document_type, period)
-       DO UPDATE SET last_number = document_sequences.last_number + 1
-       RETURNING last_number`,
+       DO UPDATE SET last_number = document_sequences.last_number`,
       [companyId, docType, period],
-      runner,
     );
-    return { period, seq: Number(row!.last_number) };
+    const maxSeq = await this.getMaxExistingSeq(companyId, prefix, period, runner);
+    const nextSeq = maxSeq + 1;
+    await runner.query(
+      `UPDATE document_sequences SET last_number = $1
+       WHERE company_id = $2 AND document_type = $3 AND period = $4`,
+      [nextSeq, companyId, docType, period],
+    );
+    return { period, seq: nextSeq };
   }
 
   /** Ensure custom-typed invoice line items are registered in products so they can be reused later. */
@@ -551,6 +593,15 @@ export class InvoicesService {
       return this.getById(id, client);
     });
 
+    if (isIssued && existing.number) {
+      const prefixStr = String(company.invoice_prefix || '');
+      const escapedPrefix = prefixStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const oldMatch = String(existing.number).match(new RegExp(`^${escapedPrefix}(\\d{6})\\d+$`));
+      if (oldMatch) {
+        await this.syncPeriodSeq(Number(company.id), prefixStr, oldMatch[1], this.dbService.db);
+      }
+    }
+
     if (isIssued && existing.pdf_path) {
       this.pdfRenderer.deleteStoredPdf(String(existing.pdf_path));
     }
@@ -608,6 +659,7 @@ export class InvoicesService {
             'invoice',
             String(existing.issue_date),
             client,
+            String(company.invoice_prefix || ''),
           );
           const candidate = `${company.invoice_prefix}${period}${String(seq).padStart(4, '0')}`;
           const used = await this.dbService.queryOne<{ id: number }>(
@@ -717,6 +769,16 @@ export class InvoicesService {
       await client.query('UPDATE bill_items SET invoice_id = NULL WHERE invoice_id = $1', [id]);
       await client.query('DELETE FROM idempotency_keys WHERE endpoint = $1', [`issue-invoice-${id}`]);
       await client.query('DELETE FROM invoices WHERE id = $1', [id]);
+
+      if (existing.number) {
+        const company = await this.getCompany(client);
+        const prefixStr = String(company.invoice_prefix || '');
+        const escapedPrefix = prefixStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const seqMatch = String(existing.number).match(new RegExp(`^${escapedPrefix}(\\d{6})\\d+$`));
+        if (seqMatch) {
+          await this.syncPeriodSeq(Number(company.id), prefixStr, seqMatch[1], client);
+        }
+      }
 
       return {
         deleted: true,

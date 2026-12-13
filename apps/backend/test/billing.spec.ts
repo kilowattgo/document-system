@@ -350,4 +350,30 @@ describe('Invoice & Bill Lifecycle (Docker PostgreSQL)', () => {
     assert.equal(reportAfterPay.summary.receivedInMonth, 4173);
     assert.equal(reportAfterPay.summary.totalOutstanding, 0);
   });
+
+  it('self-heals auto-numbering sequence after permanent deletion of issued invoices', async () => {
+    const d1 = await invoicesService.createDraft(
+      { customerId: 1, issueDate: '2026-12-03', items: [{ description: 'A', qty: 1, unitPrice: 100 }] },
+      1,
+    );
+    const i1 = await invoicesService.issue(d1.id, 1);
+    assert.equal(i1.number, 'IV2026120001');
+
+    const d2 = await invoicesService.createDraft(
+      { customerId: 1, issueDate: '2026-12-03', items: [{ description: 'B', qty: 1, unitPrice: 200 }] },
+      1,
+    );
+    const i2 = await invoicesService.issue(d2.id, 1);
+    assert.equal(i2.number, 'IV2026120002');
+
+    await invoicesService.remove(i1.id);
+    await invoicesService.remove(i2.id);
+
+    const d3 = await invoicesService.createDraft(
+      { customerId: 1, issueDate: '2026-12-03', items: [{ description: 'C', qty: 1, unitPrice: 300 }] },
+      1,
+    );
+    const i3 = await invoicesService.issue(d3.id, 1);
+    assert.equal(i3.number, 'IV2026120001');
+  });
 });
