@@ -610,8 +610,11 @@ export class BillsListComponent implements OnInit {
     void this.pdfPreview.open({
       title: `ใบเสร็จรับเงิน / ใบกำกับภาษี ${docNo}`,
       filename: `${docNo}.pdf`,
+      initialCopy: 'original',
       showCopyToggle: true,
+      copyLabels: ['สำเนาสำหรับบัญชี'],
       allCopyLabel: 'ต้นฉบับ + สำเนา (2 ชุด)',
+      loadPrintHtml: async (copy) => (await this.api.getBillHtml(row.id, copy)).html,
       loadPdf: (copy) => this.api.getBillPdfBlob(row.id, copy, false),
     });
   }

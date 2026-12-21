@@ -1,3 +1,4 @@
+import { billPdfName } from '../documents/pdf-renderer.service';
 import {
   Body,
   Controller,
@@ -44,7 +45,7 @@ export class BillsController {
 
   @Get(':id/html')
   async getHtml(@Param('id', ParseIntPipe) id: number, @Query('copy') copy?: string) {
-    const copyMode = copy === 'original' ? 'original' : 'all';
+    const copyMode = copy === 'all' || copy === 'copy1' ? copy : 'original';
     return { html: await this.billsService.getPrintableHtml(id, copyMode) };
   }
 
@@ -55,10 +56,10 @@ export class BillsController {
     @Query('download') download: string,
     @Res() res: Response,
   ) {
-    const copyMode = copy === 'original' ? 'original' : 'all';
+    const copyMode = copy === 'all' || copy === 'copy1' ? copy : 'original';
     const bill = await this.billsService.getById(id);
     const buf = await this.billsService.generatePdfBuffer(id, copyMode);
-    const filename = `${bill.number || bill.draft_ref}.pdf`;
+    const filename = `${billPdfName(bill.number || bill.draft_ref, bill.items)}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `${download === '1' ? 'attachment' : 'inline'}; filename="${filename}"`);
     res.send(buf);

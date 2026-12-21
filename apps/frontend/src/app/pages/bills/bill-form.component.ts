@@ -789,8 +789,11 @@ export class BillFormComponent implements OnInit {
     void this.pdfPreview.open({
       title: `ใบเสร็จรับเงิน / ใบกำกับภาษี ${docNo}`,
       filename: `${docNo}.pdf`,
+      initialCopy: 'original',
       showCopyToggle: true,
+      copyLabels: ['สำเนาสำหรับบัญชี'],
       allCopyLabel: 'ต้นฉบับ + สำเนา (2 ชุด)',
+      loadPrintHtml: async (copy) => (await this.api.getBillHtml(id, copy)).html,
       loadPdf: (copy) => this.api.getBillPdfBlob(id, copy, false),
     });
   }
@@ -798,8 +801,8 @@ export class BillFormComponent implements OnInit {
   async downloadPdf(copy: 'all' | 'original'): Promise<void> {
     if (!this.recordId()) return;
     try {
-      const blob = await this.api.getBillPdfBlob(this.recordId()!, copy, true);
-      this.api.downloadBlob(blob, `${this.docNumber() || 'bill'}.pdf`);
+      const { blob, filename } = await this.api.getBillPdfBlob(this.recordId()!, copy, true);
+      this.api.downloadBlob(blob, filename || `${this.docNumber() || 'bill'}.pdf`);
     } catch {
       this.toast.error('ไม่สามารถสร้างไฟล์ PDF ได้');
     }

@@ -1,3 +1,4 @@
+import type { PdfCopyMode } from '../shared/pdf-preview-modal.service';
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
@@ -106,17 +107,12 @@ export class ApiService {
     return firstValueFrom(this.http.post<any>('/api/invoices/bulk-drafts', body));
   }
 
-  getInvoiceHtml(id: number, copy: 'all' | 'original' = 'all') {
+  getInvoiceHtml(id: number, copy: PdfCopyMode = 'all') {
     return firstValueFrom(this.http.get<{ html: string }>(`/api/invoices/${id}/html`, { params: { copy } }));
   }
 
-  getInvoicePdfBlob(id: number, copy: 'all' | 'original' = 'all', download = false) {
-    return firstValueFrom(
-      this.http.get(`/api/invoices/${id}/pdf`, {
-        params: { copy, download: download ? '1' : '0' },
-        responseType: 'blob',
-      }),
-    );
+  getInvoicePdfBlob(id: number, copy: PdfCopyMode = 'all', download = false) {
+    return this.getNamedDocumentPdf(`/api/invoices/${id}/pdf`, copy, download);
   }
 
   bulkExportInvoicesZip(ids: number[]) {
@@ -182,17 +178,25 @@ export class ApiService {
     return firstValueFrom(this.http.delete<{ deleted: boolean; id: number; number: string }>(`/api/bills/${id}`));
   }
 
-  getBillHtml(id: number, copy: 'all' | 'original' = 'all') {
+  getBillHtml(id: number, copy: PdfCopyMode = 'all') {
     return firstValueFrom(this.http.get<{ html: string }>(`/api/bills/${id}/html`, { params: { copy } }));
   }
 
-  getBillPdfBlob(id: number, copy: 'all' | 'original' = 'all', download = false) {
-    return firstValueFrom(
-      this.http.get(`/api/bills/${id}/pdf`, {
+  getBillPdfBlob(id: number, copy: PdfCopyMode = 'all', download = false) {
+    return this.getNamedDocumentPdf(`/api/bills/${id}/pdf`, copy, download);
+  }
+
+  private async getNamedDocumentPdf(url: string, copy: PdfCopyMode, download: boolean) {
+    const response = await firstValueFrom(
+      this.http.get(url, {
         params: { copy, download: download ? '1' : '0' },
+        observe: 'response',
         responseType: 'blob',
       }),
     );
+    if (!response.body) throw new Error('Missing PDF response body');
+    const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/i)?.[1];
+    return { blob: response.body, filename };
   }
 
   bulkExportBillsZip(ids: number[]) {

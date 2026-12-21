@@ -788,8 +788,11 @@ export class InvoiceFormComponent implements OnInit {
     void this.pdfPreview.open({
       title: `ใบแจ้งหนี้ ${docNo}`,
       filename: `${docNo}.pdf`,
+      initialCopy: 'original',
       showCopyToggle: true,
+      copyLabels: ['สำเนาบริษัท ชุดที่ 1', 'สำเนาบริษัท ชุดที่ 2'],
       allCopyLabel: 'ครบ 3 ชุด (ตามต้นแบบ)',
+      loadPrintHtml: async (copy) => (await this.api.getInvoiceHtml(id, copy)).html,
       loadPdf: (copy) => this.api.getInvoicePdfBlob(id, copy, false),
     });
   }
@@ -797,8 +800,8 @@ export class InvoiceFormComponent implements OnInit {
   async downloadPdf(copy: 'all' | 'original'): Promise<void> {
     if (!this.recordId()) return;
     try {
-      const blob = await this.api.getInvoicePdfBlob(this.recordId()!, copy, true);
-      this.api.downloadBlob(blob, `${this.docNumber() || 'invoice'}.pdf`);
+      const { blob, filename } = await this.api.getInvoicePdfBlob(this.recordId()!, copy, true);
+      this.api.downloadBlob(blob, filename || `${this.docNumber() || 'invoice'}.pdf`);
     } catch {
       this.toast.error('ไม่สามารถสร้างไฟล์ PDF ได้');
     }

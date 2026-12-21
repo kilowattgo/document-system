@@ -3,13 +3,17 @@ import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { IconComponent } from './icon.component';
 
+export type PdfCopyMode = 'all' | 'original' | 'copy1' | 'copy2';
+
 export interface PdfPreviewOptions {
   title: string;
   filename: string;
-  loadPdf: (copy: 'all' | 'original') => Promise<Blob>;
+  loadPdf: (copy: PdfCopyMode) => Promise<Blob | { blob: Blob; filename?: string }>;
+  loadPrintHtml?: (copy: PdfCopyMode) => Promise<string>;
   initialCopy?: 'all' | 'original';
   showCopyToggle?: boolean;
   allCopyLabel?: string;
+  copyLabels?: readonly string[];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -18,18 +22,23 @@ export class PdfPreviewService {
 
   private readonly openState = signal<PdfPreviewOptions | null>(null);
   readonly loading = signal(false);
+  readonly printing = signal(false);
+  readonly printError = signal('');
+  readonly canPrint = computed(() => !!this.openState()?.loadPrintHtml);
   readonly error = signal('');
-  readonly copyMode = signal<'all' | 'original'>('all');
+  readonly copyMode = signal<PdfCopyMode>('all');
   readonly safeUrl = signal<SafeResourceUrl | null>(null);
 
+  private readonly loadedFilename = signal<string | undefined>(undefined);
   private blobUrl: string | null = null;
   private currentBlob: Blob | null = null;
   private requestToken = 0;
 
   readonly isOpen = computed(() => this.openState() !== null);
   readonly title = computed(() => this.openState()?.title ?? '');
-  readonly filename = computed(() => this.openState()?.filename ?? '');
+  readonly filename = computed(() => this.loadedFilename() ?? this.openState()?.filename ?? '');
   readonly showCopyToggle = computed(() => this.openState()?.showCopyToggle ?? false);
+  readonly copyLabels = computed(() => this.openState()?.copyLabels ?? []);
   readonly allCopyLabel = computed(() => this.openState()?.allCopyLabel ?? 'ครบทุกชุด');
 
   async open(opts: PdfPreviewOptions): Promise<void> {
@@ -39,22 +48,25 @@ export class PdfPreviewService {
     await this.fetchPdf(opts, copy);
   }
 
-  async changeCopyMode(mode: 'all' | 'original'): Promise<void> {
+  async changeCopyMode(mode: PdfCopyMode): Promise<void> {
     const opts = this.openState();
     if (!opts) return;
     this.copyMode.set(mode);
     await this.fetchPdf(opts, mode);
   }
 
-  private async fetchPdf(opts: PdfPreviewOptions, copy: 'all' | 'original'): Promise<void> {
+  private async fetchPdf(opts: PdfPreviewOptions, copy: PdfCopyMode): Promise<void> {
     const token = ++this.requestToken;
     this.loading.set(true);
     this.error.set('');
+    this.printError.set('');
     this.revokeBlob();
 
     try {
-      const blob = await opts.loadPdf(copy);
+      const result = await opts.loadPdf(copy);
       if (token !== this.requestToken || !this.openState()) return;
+      const blob = result instanceof Blob ? result : result.blob;
+      this.loadedFilename.set(result instanceof Blob ? undefined : result.filename);
       this.currentBlob = blob;
       this.blobUrl = URL.createObjectURL(blob);
       this.safeUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(this.blobUrl));
@@ -71,6 +83,43 @@ export class PdfPreviewService {
   openInNewTab(): void {
     if (!this.blobUrl) return;
     window.open(this.blobUrl, '_blank', 'noopener');
+  }
+
+  async print(): Promise<void> {
+    const loadPrintHtml = this.openState()?.loadPrintHtml;
+    if (!loadPrintHtml || this.printing()) return;
+
+    const token = this.requestToken;
+    this.printing.set(true);
+    this.printError.set('');
+    let frame: HTMLIFrameElement | undefined;
+    try {
+      const html = await loadPrintHtml(this.copyMode());
+      if (token !== this.requestToken) return;
+
+      frame = document.createElement('iframe');
+      frame.title = this.filename();
+      frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
+      frame.style.cssText = 'position:fixed; width:1px; height:1px; border:0; opacity:0; pointer-events:none;';
+      const loaded = new Promise<void>((resolve) => frame!.addEventListener('load', () => resolve(), { once: true }));
+      frame.srcdoc = html;
+      document.body.append(frame);
+      await loaded;
+      if (token !== this.requestToken) return;
+
+      const printWindow = frame.contentWindow;
+      if (!printWindow) throw new Error('Missing print window');
+      printWindow.document.title = this.filename().replace(/\.pdf$/i, '');
+      const printFrame = frame;
+      printWindow.addEventListener('afterprint', () => printFrame.remove(), { once: true });
+      printWindow.print();
+      frame = undefined;
+    } catch {
+      if (token === this.requestToken) this.printError.set('ไม่สามารถเปิดหน้าต่างพิมพ์ได้');
+    } finally {
+      frame?.remove();
+      this.printing.set(false);
+    }
   }
 
   download(): void {
@@ -93,6 +142,7 @@ export class PdfPreviewService {
 
   private revokeBlob(): void {
     this.safeUrl.set(null);
+    this.loadedFilename.set(undefined);
     this.currentBlob = null;
     if (this.blobUrl) {
       URL.revokeObjectURL(this.blobUrl);
@@ -135,8 +185,11 @@ export class PdfPreviewService {
                   (ngModelChange)="svc.changeCopyMode($event)"
                   [disabled]="svc.loading()"
                 >
-                  <option value="all">{{ svc.allCopyLabel() }}</option>
                   <option value="original">เฉพาะต้นฉบับ (1 ชุด)</option>
+                  @for (label of svc.copyLabels(); track $index) {
+                    <option [value]="'copy' + ($index + 1)">{{ label }}</option>
+                  }
+                  <option value="all">{{ svc.allCopyLabel() }}</option>
                 </select>
               }
 
@@ -149,6 +202,17 @@ export class PdfPreviewService {
                 <app-icon name="external-link" [size]="15" />
                 <span>New tab</span>
               </button>
+
+              @if (svc.canPrint()) {
+                <button
+                  type="button"
+                  class="button"
+                  [disabled]="svc.loading() || svc.printing() || !svc.safeUrl()"
+                  (click)="svc.print()"
+                >
+                  พิมพ์
+                </button>
+              }
 
               <button
                 type="button"
@@ -172,6 +236,9 @@ export class PdfPreviewService {
             </div>
           </header>
 
+          @if (svc.printError()) {
+            <div class="pdf-modal-state pdf-modal-error" role="alert">{{ svc.printError() }}</div>
+          }
           <div class="pdf-modal-body">
             @if (svc.loading()) {
               <div class="pdf-modal-state">กำลังโหลดตัวอย่างเอกสาร PDF...</div>

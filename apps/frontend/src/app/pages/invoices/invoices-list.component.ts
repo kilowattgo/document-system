@@ -424,8 +424,11 @@ export class InvoicesListComponent implements OnInit {
     void this.pdfPreview.open({
       title: `ใบแจ้งหนี้ ${docNo}`,
       filename: `${docNo}.pdf`,
+      initialCopy: 'original',
       showCopyToggle: true,
+      copyLabels: ['สำเนาบริษัท ชุดที่ 1', 'สำเนาบริษัท ชุดที่ 2'],
       allCopyLabel: 'ครบ 3 ชุด (ตามต้นแบบ)',
+      loadPrintHtml: async (copy) => (await this.api.getInvoiceHtml(row.id, copy)).html,
       loadPdf: (copy) => this.api.getInvoicePdfBlob(row.id, copy, false),
     });
   }

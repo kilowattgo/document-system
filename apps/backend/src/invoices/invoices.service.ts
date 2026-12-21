@@ -1,3 +1,4 @@
+import type { InvoiceCopyMode } from '../documents/pdf-renderer.service';
 import {
   BadRequestException,
   ConflictException,
@@ -912,11 +913,11 @@ export class InvoicesService {
     };
   }
 
-  async getPrintableHtml(id: number, copyMode: 'all' | 'original' = 'all'): Promise<string> {
+  async getPrintableHtml(id: number, copyMode: InvoiceCopyMode = 'all'): Promise<string> {
     return this.pdfRenderer.buildInvoiceHtml(await this.buildRenderData(id), copyMode);
   }
 
-  async generatePdfBuffer(id: number, copyMode: 'all' | 'original' = 'all'): Promise<Buffer> {
+  async generatePdfBuffer(id: number, copyMode: InvoiceCopyMode = 'all'): Promise<Buffer> {
     const html = await this.getPrintableHtml(id, copyMode);
     return this.pdfRenderer.renderHtmlToPdfBuffer(html);
   }
