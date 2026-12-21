@@ -44,7 +44,7 @@ export class InvoicesController {
 
   @Get(':id/html')
   async getHtml(@Param('id', ParseIntPipe) id: number, @Query('copy') copy?: string) {
-    const copyMode = copy === 'original' ? 'original' : 'all';
+    const copyMode = copy === 'all' || copy === 'copy1' || copy === 'copy2' ? copy : 'original';
     return { html: await this.invoicesService.getPrintableHtml(id, copyMode) };
   }
 
@@ -55,7 +55,7 @@ export class InvoicesController {
     @Query('download') download: string,
     @Res() res: Response,
   ) {
-    const copyMode = copy === 'original' ? 'original' : 'all';
+    const copyMode = copy === 'all' || copy === 'copy1' || copy === 'copy2' ? copy : 'original';
     const inv = await this.invoicesService.getById(id);
     const buf = await this.invoicesService.generatePdfBuffer(id, copyMode);
     const filename = `${inv.number || inv.draft_ref}.pdf`;

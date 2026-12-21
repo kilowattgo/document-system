@@ -27,6 +27,9 @@ export interface CustomerSnapshot {
   branch_code?: string;
 }
 
+export type InvoiceCopyMode = 'all' | 'original' | 'copy1' | 'copy2';
+export type BillCopyMode = 'all' | 'original' | 'copy1';
+
 export interface InvoiceRenderData {
   number: string;
   issue_date: string;
@@ -81,6 +84,11 @@ export interface BillRenderData {
     invoice_date?: string;
     amount: number;
   }>;
+}
+
+export function billPdfName(billNumber: string, items: ReadonlyArray<{ invoice_number?: string }>): string {
+  const invoiceNumber = items.find((item) => item.invoice_number?.trim())?.invoice_number?.trim();
+  return `Bill_${invoiceNumber || billNumber}`;
 }
 
 function esc(value: unknown): string {
@@ -223,7 +231,7 @@ export class PdfRendererService {
     }
   }
 
-  buildInvoiceHtml(data: InvoiceRenderData, copyMode: 'all' | 'original' = 'all'): string {
+  buildInvoiceHtml(data: InvoiceRenderData, copyMode: InvoiceCopyMode = 'all'): string {
     const variants =
       copyMode === 'original'
         ? [
@@ -259,11 +267,12 @@ export class PdfRendererService {
             },
           ];
 
-    const pagesHtml = variants.map((variant) => this.renderInvoicePage(data, variant)).join('\n');
-    return this.wrapDocumentHtml(`Invoice ${data.number}`, pagesHtml);
+    const selected = copyMode === 'copy1' ? variants.slice(1, 2) : copyMode === 'copy2' ? variants.slice(2) : variants;
+    const pagesHtml = selected.map((variant) => this.renderInvoicePage(data, variant)).join('\n');
+    return this.wrapDocumentHtml(data.number, pagesHtml);
   }
 
-  buildBillHtml(data: BillRenderData, copyMode: 'all' | 'original' = 'all'): string {
+  buildBillHtml(data: BillRenderData, copyMode: BillCopyMode = 'all'): string {
     const variants =
       copyMode === 'original'
         ? [
@@ -286,8 +295,9 @@ export class PdfRendererService {
             },
           ];
 
-    const pagesHtml = variants.map((variant) => this.renderBillPage(data, variant)).join('\n');
-    return this.wrapDocumentHtml(`Bill ${data.number}`, pagesHtml);
+    const selected = copyMode === 'copy1' ? variants.slice(1) : variants;
+    const pagesHtml = selected.map((variant) => this.renderBillPage(data, variant)).join('\n');
+    return this.wrapDocumentHtml(billPdfName(data.number, data.items), pagesHtml);
   }
 
   private renderInvoicePage(
@@ -433,7 +443,9 @@ export class PdfRendererService {
                   <div class="sig-date">วันที่ <span class="date-line"></span></div>
                 </div>
                 <div class="sig-col">
-                  <div class="sig-line"></div>
+                  <div class="sig-line sender-sig-line">
+                    ${data.company.signature_data_url ? `<img class="sig-img" src="${esc(data.company.signature_data_url)}" alt="ลายเซ็นผู้ส่งสินค้า" />` : ''}
+                  </div>
                   <div>ผู้ส่งสินค้า</div>
                   <div class="sig-date">วันที่ <span class="date-line"></span></div>
                 </div>
@@ -911,6 +923,15 @@ export class PdfRendererService {
   .sig-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
   .sig-col, .bill-sig-box { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; font-size: 10px; }
   .sig-line { border-bottom: 1px dashed #9ca3af; height: 14px; }
+  .sender-sig-line { position: relative; }
+  .sender-sig-line .sig-img {
+    position: absolute;
+    bottom: 1px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-height: 8mm;
+    max-width: 90%;
+  }
   .sig-date { display: flex; align-items: center; gap: 6px; }
   .date-line { flex: 1; border-bottom: 1px dashed #9ca3af; height: 12px; }
   .auth-box { text-align: center; }
